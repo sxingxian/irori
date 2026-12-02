@@ -59,6 +59,8 @@ test/           node --test
 
 ## Licence
 
-Not chosen yet. Until a licence file is added, all rights are reserved.
+GNU Affero General Public License v3.0 only (`AGPL-3.0-only`), see [LICENSE](LICENSE). You can use,
+change and share irori freely. If you run a changed version as a service for others, you must
+offer them its source.
 
 Geist font: SIL Open Font License 1.1, see `public/fonts/Geist-OFL.txt`.
