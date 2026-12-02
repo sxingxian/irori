@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#0b0c0e">
+<title>irori</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/app.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<div id="bg" aria-hidden="true"></div>
+
+<div class="app" id="app" hidden>
+ <aside class="rail gl" aria-label="Screens">
+  <div class="mark">irori</div>
+  <nav>
+   <a href="#now" data-view="now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg>Now</a>
+   <a href="#settings" data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></svg>Settings</a>
+  </nav>
+ </aside>
+
+ <main>
+  <section class="view" id="v-now" aria-label="Now">
+   <div class="clock num" id="clock">--:--</div>
+   <p class="when" id="when"></p>
+  </section>
+
+  <section class="view" id="v-settings" aria-labelledby="setT">
+   <div class="vh"><div><h1 id="setT">Settings</h1><p>For this hub and this screen.</p></div></div>
+   <div class="grid2">
+    <section class="gl pad" aria-labelledby="secT">
+     <h2 id="secT">Security</h2>
+     <p class="meta">One PIN signs in every screen and phone in the home. Changing it signs the others out.</p>
+     <div class="acts">
+      <button class="pill solid" id="changePin" type="button">Change PIN</button>
+      <button class="pill" id="signOut" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/></svg>Sign out</button>
+     </div>
+    </section>
+    <section class="gl pad" aria-labelledby="dispT">
+     <h2 id="dispT">Display</h2>
+     <p class="meta">Saved on this screen only.</p>
+     <h3>Appearance</h3>
+     <div class="tabs" role="group" aria-label="Appearance" id="theme">
+      <button class="pill" type="button" data-theme="auto">Auto</button>
+      <button class="pill" type="button" data-theme="light">Light</button>
+      <button class="pill" type="button" data-theme="dark">Dark</button>
+     </div>
+     <div class="r">
+      <div class="txt">Lite mode<small>Solid panels instead of glass. Smoother on the Pi's screen.</small></div>
+      <button class="switch" type="button" role="switch" aria-checked="false" aria-label="Lite mode" id="lite"></button>
+     </div>
+    </section>
+   </div>
+  </section>
+ </main>
+</div>
+
+<div class="ov" id="pin" role="dialog" aria-modal="true" aria-labelledby="pinTitle" hidden>
+ <div class="sheet gl pinsheet" tabindex="-1">
+  <div class="mark" aria-hidden="true">irori</div>
+  <h2 id="pinTitle">Enter PIN</h2>
+  <p class="meta" id="pinNote"></p>
+  <div class="dots" id="dots" aria-hidden="true"></div>
+  <p class="msg" id="pinMsg" role="status" aria-live="polite"></p>
+  <div class="keys" id="keys">
+   <button type="button" data-k="1">1</button><button type="button" data-k="2">2</button><button type="button" data-k="3">3</button>
+   <button type="button" data-k="4">4</button><button type="button" data-k="5">5</button><button type="button" data-k="6">6</button>
+   <button type="button" data-k="7">7</button><button type="button" data-k="8">8</button><button type="button" data-k="9">9</button>
+   <button type="button" data-k="del" aria-label="Delete"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11v12H9l-5-6z"/><path d="M12.5 9.5l5 5M17.5 9.5l-5 5"/></svg></button>
+   <button type="button" data-k="0">0</button>
+   <button type="button" data-k="ok" class="ok" aria-label="Done"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7"/></svg></button>
+  </div>
+  <button class="pill" type="button" id="pinCancel">Cancel</button>
+ </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
