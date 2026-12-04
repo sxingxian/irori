@@ -26,8 +26,21 @@
 
  <main>
   <section class="view" id="v-now" aria-label="Now">
-   <div class="clock num" id="clock">--:--</div>
-   <p class="when" id="when"></p>
+   <div class="now">
+    <div>
+     <p class="hello" id="hello"></p>
+     <div class="clock num" id="clock">--:--</div>
+     <p class="when" id="when"></p>
+     <section class="gl wxc" id="wx" aria-label="Weather"></section>
+     <section class="gl pad" id="peopleNow" aria-labelledby="pplT"><div class="ch"><h2 id="pplT">People</h2></div><p class="empty">Who is home will show here once Home Assistant is linked.</p></section>
+    </div>
+    <div class="stack2">
+     <section class="gl pad" aria-labelledby="needT"><div class="ch"><h2 id="needT">Needs you</h2></div><p class="empty">Unlocked doors, sensor alerts and upkeep due will show here once Home Assistant is linked.</p></section>
+     <section class="gl pad" aria-labelledby="nextT"><div class="ch"><h2 id="nextT">Next up</h2></div><p class="empty">The household calendar is coming soon.</p></section>
+     <section class="gl pad" aria-labelledby="todayT"><div class="ch"><h2 id="todayT">Today</h2></div><p class="empty">To-do lists are coming soon.</p></section>
+     <section class="gl pad" aria-labelledby="noteT"><div class="ch"><h2 id="noteT">Pinned note</h2></div><p class="empty">Notes are coming soon.</p></section>
+    </div>
+   </div>
   </section>
 
   <section class="view" id="v-settings" aria-labelledby="setT">
@@ -39,6 +52,21 @@
      <div class="acts">
       <button class="pill solid" id="changePin" type="button">Change PIN</button>
       <button class="pill" id="signOut" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/></svg>Sign out</button>
+     </div>
+    </section>
+    <section class="gl pad" aria-labelledby="wxT">
+     <h2 id="wxT">Weather</h2>
+     <p class="meta">From Open-Meteo: free, no account. Only your town's rough location, to about 1 km, leaves the hub.</p>
+     <div id="wxPlace"></div>
+     <form class="find" id="wxFind">
+      <input class="f" id="wxQ" type="search" maxlength="60" autocomplete="off" placeholder="Town or city" aria-label="Town or city">
+      <button class="pill" type="submit">Search</button>
+     </form>
+     <div class="rows" id="wxFound" aria-live="polite"></div>
+     <h3>Units</h3>
+     <div class="tabs" role="group" aria-label="Units" id="wxUnits">
+      <button class="pill" type="button" data-u="C">°C</button>
+      <button class="pill" type="button" data-u="F">°F</button>
      </div>
     </section>
     <section class="gl pad" aria-labelledby="dispT">

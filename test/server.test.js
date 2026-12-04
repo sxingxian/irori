@@ -5,12 +5,14 @@ import { fileURLToPath } from 'node:url';
 import { openDb } from '../src/db.js';
 import { ensurePin } from '../src/auth.js';
 import { createHub, hostAllowed } from '../src/server.js';
+import { createWeather } from '../src/weather.js';
 
 let server, base;
 before(async () => {
   const db = openDb(':memory:');
   await ensurePin(db);
-  server = createHub({ db, publicDir: fileURLToPath(new URL('../public', import.meta.url)) });
+  const weather = createWeather(db, async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ results: [{ name: 'Paris', country: 'France', latitude: 48.85341, longitude: 2.3488 }] }) }));
+  server = createHub({ db, weather, publicDir: fileURLToPath(new URL('../public', import.meta.url)) });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
 });
@@ -65,6 +67,7 @@ test('writes need JSON and a matching origin', async () => {
 test('full first-run flow: 8888, forced change, new PIN, sign out', async () => {
   assert.deepEqual(await (await fetch(base + '/api/me')).json(), { signedIn: false, mustChangePin: false });
   assert.equal((await fetch(base + '/api/anything')).status, 401);
+  assert.equal((await fetch(base + '/api/weather')).status, 401, 'weather needs sign-in');
 
   const wrong = await json('POST', '/api/session', { pin: '1111' });
   assert.equal(wrong.status, 401);
@@ -88,6 +91,13 @@ test('full first-run flow: 8888, forced change, new PIN, sign out', async () => 
   assert.equal((await fetch(base + '/api/anything', { headers: { cookie: fresh } })).status, 404);
 
   assert.equal((await json('POST', '/api/session', { pin: '8888' })).status, 401, 'setup PIN no longer works');
+
+  assert.equal((await fetch(base + '/api/weather/places?q=P', { headers: { cookie: fresh } })).status, 422);
+  const found = await (await fetch(base + '/api/weather/places?q=Paris', { headers: { cookie: fresh } })).json();
+  assert.deepEqual(found.places, [{ name: 'Paris', region: '', country: 'France', lat: 48.85, lon: 2.35 }]);
+  assert.equal((await json('PUT', '/api/weather', { units: 'K' }, { cookie: fresh })).status, 422);
+  assert.equal((await json('PUT', '/api/weather', { units: 'F' }, { cookie: fresh })).status, 200);
+  assert.equal((await fetch(base + '/api/weather', { headers: { cookie: fresh } }).then((r) => r.json())).units, 'F');
   const out = await json('DELETE', '/api/session', {}, { cookie: fresh });
   assert.equal(out.status, 204);
   assert.match(out.headers.get('set-cookie'), /Max-Age=0/);

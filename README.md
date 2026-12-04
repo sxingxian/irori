@@ -26,6 +26,13 @@ until it is changed.
 | `IRORI_BIND`  | `0.0.0.0`  | Address to listen on. `0.0.0.0` lets phones on the home network reach it.    |
 | `IRORI_HOSTS` | (none)     | Extra host names to answer to, comma separated. IP addresses, `localhost`, `*.local` and `*.ts.net` always work. |
 
+## Weather
+
+Turn it on in Settings by searching for your town. The hub fetches the forecast from
+[Open-Meteo](https://open-meteo.com) (free, no account) every 30 minutes and keeps the last one,
+so the Now screen still shows a forecast, with its age, when the internet is down. Only the town's
+location rounded to about 1 km is sent. Screens never call Open-Meteo themselves.
+
 ## Security
 
 - **PIN:** 4 to 8 digits. Repeats (1111, 1212), runs (1234, 7890) and common keypad patterns are
@@ -53,7 +60,8 @@ src/index.js    start-up: data folder, database, listen
 src/server.js   HTTP: routes, security headers, static files
 src/auth.js     PIN policy, lockout, sessions
 src/db.js       SQLite (node:sqlite) and migrations
-public/         the app: one HTML page, one CSS file, one JS module, Geist font
+src/weather.js  Open-Meteo forecast: fetch, check, keep, summarise
+public/         the app: one HTML page, one CSS file, JS modules, Geist font
 test/           node --test
 ```
 

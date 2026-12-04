@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { openDb } from './db.js';
 import { ensurePin } from './auth.js';
 import { createHub } from './server.js';
+import { createWeather } from './weather.js';
 
 const dataDir = process.env.IRORI_DATA ?? './data';
 const port = Number(process.env.IRORI_PORT ?? 8080);
@@ -15,7 +16,9 @@ mkdirSync(dataDir, { recursive: true, mode: 0o700 });
 const db = openDb(join(dataDir, 'irori.db'));
 await ensurePin(db);
 
-const server = createHub({ db, publicDir: fileURLToPath(new URL('../public', import.meta.url)), allowedHosts });
+const weather = createWeather(db);
+weather.start();
+const server = createHub({ db, weather, publicDir: fileURLToPath(new URL('../public', import.meta.url)), allowedHosts });
 server.listen(port, bind, () => console.log(`irori hub on http://${bind}:${port}`));
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
