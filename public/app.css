@@ -1,0 +1,107 @@
+/* irori design language, carried over from the mockup:
+   graphite ground, paper-white ink, one lamp colour for "on", coral only for "needs you".
+   Geist, one family, big and light. One Liquid Glass material for every surface; solid in Lite mode. */
+@font-face{font-family:Geist;src:url(/fonts/Geist-Variable.woff2) format("woff2");font-weight:100 900;font-display:swap}
+
+:root{color-scheme:light dark;
+--bg:light-dark(#e7e6e2,#0b0c0e);--ink:light-dark(#121315,#f1f0ec);--mute:light-dark(#585a5f,#9c9da1);
+--glass:light-dark(rgba(255,255,255,.24),rgba(30,31,36,.32));--solid:light-dark(#f3f2ee,#17181b);
+/* Liquid glass: clear tint, a sheen from above, a bright top and left rim, a soft inner glow and a lifted shadow */
+--lg-sheen:linear-gradient(180deg,light-dark(rgba(255,255,255,.4),rgba(255,255,255,.075)),transparent 42%);
+--lg-rim:inset 0 1px 0 light-dark(rgba(255,255,255,.95),rgba(255,255,255,.3)),inset 1px 0 0 light-dark(rgba(255,255,255,.55),rgba(255,255,255,.09)),inset 0 -1px 0 light-dark(rgba(255,255,255,.35),rgba(255,255,255,.05)),inset 0 0 0 .5px light-dark(rgba(0,0,0,.07),rgba(255,255,255,.08)),inset 0 0 22px light-dark(rgba(255,255,255,.3),rgba(255,255,255,.035));
+--lg-lift:0 14px 44px -18px light-dark(rgba(20,20,30,.28),rgba(0,0,0,.6));
+--step:light-dark(rgba(18,19,21,.055),rgba(255,255,255,.055));--step2:light-dark(rgba(18,19,21,.1),rgba(255,255,255,.1));
+--lamp:light-dark(#f2b840,#ffcf70);--lampink:#1d1503;--alert:light-dark(#c8372a,#ff6a5c);
+--r:26px;--ease:cubic-bezier(.22,1,.36,1)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Geist,system-ui,sans-serif;overflow-x:clip;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+h1,h2,h3{margin:0;font-weight:500;letter-spacing:-.025em;line-height:1.05;text-wrap:balance}
+h1{font-size:clamp(34px,4.2vw,56px)}h2{font-size:24px;letter-spacing:-.015em}h3{font-size:13px;color:var(--mute);font-weight:500;letter-spacing:0;margin:22px 0 8px}
+p{margin:0}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;touch-action:manipulation;transition:transform .16s var(--ease),background .2s,color .2s,opacity .2s}
+button:active{transform:scale(.97)}button:disabled{opacity:.35;cursor:default;transform:none}
+:focus-visible{outline:2px solid var(--ink);outline-offset:3px;border-radius:12px}
+svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.num{font-variant-numeric:tabular-nums}
+.meta{font-size:14px;color:var(--mute);margin-top:6px;max-width:52ch}
+
+#bg{position:fixed;inset:0;z-index:0;pointer-events:none}
+
+/* the one glass material */
+.gl{border-radius:var(--r);background:var(--lg-sheen),var(--glass);-webkit-backdrop-filter:blur(18px) saturate(1.8) brightness(1.06);backdrop-filter:blur(18px) saturate(1.8) brightness(1.06);box-shadow:var(--lg-rim),var(--lg-lift)}
+@media (prefers-reduced-transparency:reduce){.gl{background:var(--solid);-webkit-backdrop-filter:none;backdrop-filter:none}}
+@media (prefers-contrast:more){.gl{background:var(--solid);box-shadow:inset 0 0 0 1.5px var(--ink)}}
+[data-lite] .gl{background:var(--solid);-webkit-backdrop-filter:none;backdrop-filter:none}
+
+/* shell */
+.app{position:relative;z-index:1;display:grid;grid-template-columns:104px minmax(0,1fr);min-height:100vh}
+.rail{position:sticky;top:14px;margin:14px 0 14px 14px;height:calc(100vh - 28px);display:flex;flex-direction:column;align-items:center;padding:14px 0;gap:2px}
+.mark{font-weight:600;font-size:15px;letter-spacing:-.02em;margin:4px 0 14px}
+.rail nav{display:flex;flex-direction:column;gap:2px}
+.rail a{width:74px;min-height:54px;border-radius:18px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:var(--mute);text-decoration:none;font-size:11.5px;font-weight:500;transition:background .2s,color .2s}
+.rail a svg{width:21px;height:21px}
+.rail a:hover{color:var(--ink)}
+.rail a[aria-current=page]{background:var(--ink);color:var(--bg)}
+main{padding:28px clamp(18px,3vw,44px) 140px;max-width:1360px;width:100%}
+.view{display:none}.view.on{display:block}
+.vh{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:16px;margin-bottom:28px}
+.vh p{font-size:17px;color:var(--mute);margin-top:10px;max-width:56ch}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:18px;align-items:start}
+.pad{padding:24px}
+
+/* controls: one pill shape, one solid primary per area, one segmented .tabs control */
+.pill{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 18px;border-radius:99px;background:var(--step);font-size:15px;font-weight:500;white-space:nowrap}
+.pill:hover{background:var(--step2)}
+.pill svg{width:20px;height:20px}
+.pill.solid{background:var(--ink);color:var(--bg)}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}
+.tabs{display:inline-flex;max-width:100%;gap:2px;padding:3px;border-radius:99px;background:var(--step);overflow-x:auto;scrollbar-width:none}
+.tabs .pill{flex:none;min-height:40px;padding:0 16px;background:none}.tabs .pill:hover{background:var(--step2)}.tabs .pill[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.r{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 14px;border-radius:16px;background:var(--step);margin-top:18px}
+.r .txt{flex:1 1 150px;overflow-wrap:anywhere}.r .txt small{display:block;color:var(--mute);font-size:13px;margin-top:2px}
+.switch{width:52px;height:32px;border-radius:99px;background:var(--step2);position:relative;flex:none}
+.switch::after{content:"";position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:50%;background:var(--bg);box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .25s var(--ease)}
+.switch[aria-checked=true]{background:var(--lamp)}.switch[aria-checked=true]::after{transform:translateX(20px);background:var(--lampink)}
+.switch:active{transform:none}
+
+/* now */
+.clock{font-size:clamp(96px,13vw,196px);font-weight:300;letter-spacing:-.06em;line-height:.82;margin-top:6vh}
+.when{font-size:24px;margin-top:22px;letter-spacing:-.01em;color:var(--mute)}
+
+/* PIN sheet: lock screen, first-run change and Settings all use this one */
+.ov{position:fixed;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;padding:20px;background:color-mix(in srgb,var(--bg) 45%,transparent)}
+.sheet{max-height:calc(100dvh - 40px);overflow:auto;overscroll-behavior:contain;border-radius:32px;box-shadow:var(--lg-rim),0 40px 90px -30px rgba(0,0,0,.6)}
+.pinsheet{width:min(380px,100%);padding:clamp(24px,4vw,40px);text-align:center}
+.pinsheet .mark{margin:0 0 18px}.pinsheet .meta{margin:8px auto 0;min-height:21px}
+.dots{display:flex;justify-content:center;gap:12px;margin-top:22px;height:13px}
+.dots i{width:13px;height:13px;border-radius:50%;background:var(--step2);transition:background .15s}.dots i.f{background:var(--ink)}
+.msg{min-height:21px;margin-top:14px;font-size:14px;color:var(--mute)}.msg.bad{color:var(--alert);font-weight:500}
+.bad-shake .dots{animation:shake .32s var(--ease)}
+@keyframes shake{25%{transform:translateX(-8px)}50%{transform:translateX(6px)}75%{transform:translateX(-3px)}}
+.keys{display:grid;grid-template-columns:repeat(3,76px);gap:10px;justify-content:center;margin-top:10px}
+.keys button{height:64px;border-radius:20px;background:var(--step);font-size:24px;font-variant-numeric:tabular-nums;display:grid;place-items:center}
+.keys button:hover{background:var(--step2)}.keys svg{width:24px;height:24px}
+.keys .ok{background:var(--ink);color:var(--bg)}.keys .ok:hover{background:var(--ink)}
+#pinCancel{margin-top:18px;width:100%}
+
+.toast{position:fixed;left:50%;bottom:30px;transform:translate(-50%,12px);z-index:40;padding:13px 20px;border-radius:99px;background:var(--ink);color:var(--bg);font-size:15px;font-weight:500;opacity:0;pointer-events:none;max-width:calc(100vw - 40px);transition:opacity .25s,transform .25s var(--ease)}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+
+/* phone: the rail becomes a bottom bar */
+@media(max-width:760px){
+ .app{grid-template-columns:minmax(0,1fr)}
+ .rail{position:fixed;top:auto;bottom:max(10px,env(safe-area-inset-bottom));left:10px;right:10px;margin:0;height:auto;flex-direction:row;justify-content:center;padding:6px;z-index:15;border-radius:24px}
+ .rail nav{flex-direction:row}.rail .mark{display:none}.rail a{width:72px;min-height:52px;font-size:10.5px}
+ main{padding-top:14px;padding-bottom:120px}
+ .toast{bottom:100px}
+ .keys{grid-template-columns:repeat(3,minmax(64px,76px))}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+.sheet:focus{outline:none}
+/* Sheets sit over busy content, so the glass carries more tint to keep the keypad calm and readable */
+.ov .sheet.gl{background:var(--lg-sheen),light-dark(rgba(250,250,248,.82),rgba(22,23,27,.82))}
+[data-lite] .ov .sheet.gl{background:var(--solid)}
