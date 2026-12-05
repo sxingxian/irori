@@ -47,6 +47,7 @@ export const MESSAGES = {
   too_many_passkeys: 'Up to 10 passkeys each. Remove an old one first.',
   passkey_exists: 'That passkey is already added.',
   passkey_refused: 'The passkey did not check out. Try again.',
+  passkey_required: 'From outside the home, Settings need an admin’s passkey. Add one from your name in the menu, at home or here.',
 };
 
 export const PASSKEY = Symbol('passkey');

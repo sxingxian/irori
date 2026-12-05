@@ -39,6 +39,7 @@ test('passkeys: add one as yourself, sign in with it, open Settings with it, los
   const first = await call('POST', '/api/session', { pin: '8888' });
   const cookie = first.cookie;
   const me0 = await call('GET', '/api/me', undefined, { cookie });
+  const admin0 = { id: me0.setupMemberId };
   await call('PUT', '/api/pin', { memberId: me0.setupMemberId, current: '8888', next: '4719' }, { cookie });
   assert.equal((await call('GET', '/api/me', undefined, { cookie })).passkeysHere, true);
   assert.equal((await call('GET', '/api/me', undefined, { cookie, host: '192.168.1.20', https: false })).passkeysHere, false, 'never on an IP address');
@@ -64,7 +65,11 @@ test('passkeys: add one as yourself, sign in with it, open Settings with it, los
   const opts2 = await call('POST', '/api/passkeys/options', {});
   assert.equal((await call('POST', '/api/passkeys/signin', { credential: phone.get(opts2, { origin: 'https://evil.example' }) })).error, 'passkey_refused');
 
-  // Opening Settings with the passkey.
+  // From outside (the Tailscale name), a PIN no longer opens Settings; the passkey does.
+  await call('POST', '/api/profile', { to: 'household' }, { cookie: other });
+  assert.equal((await call('GET', '/api/me', undefined, { cookie: other })).outside, true);
+  assert.equal((await call('POST', '/api/admin', { pin: '4719' }, { cookie: other })).error, 'passkey_required');
+  assert.equal((await call('POST', '/api/profile', { to: admin0.id, pin: '4719' }, { cookie: other })).status, 200, 'PINs still switch people over Tailscale');
   await call('POST', '/api/profile', { to: 'household' }, { cookie: other });
   const opts3 = await call('POST', '/api/passkeys/options', {});
   assert.equal((await call('POST', '/api/passkeys/use', { credential: phone.get(opts3), purpose: 'admin' }, { cookie: other })).admin, true);
@@ -77,6 +82,12 @@ test('passkeys: add one as yourself, sign in with it, open Settings with it, los
   const opts4 = await call('POST', '/api/passkeys/options', {});
   assert.equal((await call('POST', '/api/passkeys/signin', { credential: phone.get(opts4) })).error, 'unknown_passkey');
   assert.equal((await call('GET', '/api/me', undefined, { cookie })).signedIn, false, 'screens it signed in are signed out');
+});
+
+test('at home (an IP or .local name) an admin PIN still opens Settings', async () => {
+  const s = (await call('POST', '/api/session', { pin: '4719' }, { host: 'irori.local', https: false })).cookie;
+  assert.equal((await call('GET', '/api/me', undefined, { cookie: s, host: 'irori.local', https: false })).outside, false);
+  assert.equal((await call('POST', '/api/admin', { pin: '4719' }, { cookie: s, host: 'irori.local', https: false })).status, 200);
 });
 
 test('children and Household can not add passkeys; plain http can not use them', async () => {
