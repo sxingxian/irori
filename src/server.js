@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { isIP } from 'node:net';
 import { extname, join, resolve, sep } from 'node:path';
 import {
-  checkPin, createSession, MAX_TRIES, deleteSession, forgetMember, getSession, setProfile, setupPending, touch, unlockAdmin, whoIs, SESSION_MS,
+  checkPin, createSession, MAX_TRIES, listScreens, makeKiosk, screenLabel, signOutScreen, deleteSession, forgetMember, getSession, setProfile, setupPending, touch, unlockAdmin, whoIs, SESSION_MS,
 } from './auth.js';
 import { audit, auditPage } from './audit.js';
 import { createPasskeys, listPasskeys, relyingParty, removePasskey } from './passkeys.js';
@@ -99,7 +99,8 @@ export function createHub({ db, weather, publicDir, allowedHosts = [] }) {
     const token = readCookie(req);
     const session = getSession(db, token);
     const route = `${req.method} ${path}`;
-    const signIn = (member) => ({ 'set-cookie': sessionCookie(req, createSession(db, member), SESSION_MS / 1000) });
+    const signIn = (member, how = 'pin') => ({ 'set-cookie': sessionCookie(req, createSession(db, member, { label: screenLabel(req.headers['user-agent']), how }), SESSION_MS / 1000) });
+    if (session?.slid) res.setHeader('set-cookie', sessionCookie(req, token, SESSION_MS / 1000));
     // A pause is worth a line in the log; single wrong tries are not.
     const failed = (result) => {
       if (result.justLocked) audit(db, 'Someone', `Wrong PIN ${MAX_TRIES} times. Every keypad paused for ${result.retryAfter} s`);
@@ -144,7 +145,7 @@ export function createHub({ db, weather, publicDir, allowedHosts = [] }) {
       const { member, error } = passkeys.finishLogin(rp, (await readJson(req)).credential);
       if (error || !HAS_PIN(member.role)) return send(res, 401, { error: error ?? 'passkey_refused' });
       audit(db, member.name, 'Signed in a screen with a passkey');
-      return send(res, 200, { mustChangePin: setupPending(db) }, signIn(member));
+      return send(res, 200, { mustChangePin: setupPending(db) }, signIn(member, 'passkey'));
     }
 
     if (!session) return send(res, 401, { error: 'signed_out' });
@@ -169,6 +170,7 @@ export function createHub({ db, weather, publicDir, allowedHosts = [] }) {
     if (setupPending(db)) return send(res, 403, { error: 'pin_change_required' });
 
     const who = whoIs(db, session);
+    const currentId = () => db.prepare('SELECT rowid AS id FROM sessions WHERE token_hash = ?').get(session.token_hash)?.id;
     if (req.method !== 'GET') touch(db, session);
 
     if (route === 'POST /api/touch') return send(res, 204, '');
@@ -247,6 +249,25 @@ export function createHub({ db, weather, publicDir, allowedHosts = [] }) {
 
     if (!who.admin) return send(res, 403, { error: 'admin_required' });
     const by = who.admin.name;
+
+    if (route === 'GET /api/screens') return send(res, 200, { screens: listScreens(db), current: currentId() });
+
+    if (route === 'PUT /api/screens/kiosk') {
+      const { on } = await readJson(req);
+      if (typeof on !== 'boolean') return send(res, 422, { error: 'bad_value' });
+      makeKiosk(db, session, on);
+      audit(db, by, on ? 'Made a screen the kiosk' : 'Made the kiosk an ordinary screen');
+      return send(res, 200, { screens: listScreens(db), current: currentId() });
+    }
+
+    const scr = path.match(/^\/api\/screens\/(\d{1,12})$/);
+    if (scr && req.method === 'DELETE') {
+      const target = db.prepare('SELECT rowid AS id, label, kind FROM sessions WHERE rowid = ?').get(Number(scr[1]));
+      if (!target) return send(res, 404, { error: 'not_found' });
+      signOutScreen(db, target.id);
+      audit(db, by, `Signed out ${target.kind === 'kiosk' ? 'the kiosk' : target.label}`);
+      return send(res, 200, { screens: listScreens(db), current: currentId() });
+    }
 
     if (route === 'GET /api/audit') return send(res, 200, auditPage(db, Number(query.get('before'))));
 

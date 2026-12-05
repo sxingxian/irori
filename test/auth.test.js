@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { getSetting, openDb } from '../src/db.js';
 import {
-  checkPin, createSession, deleteSession, ensureSetup, forgetMember, getSession, pinProblem, setProfile, setupPending, touch, unlockAdmin, whoIs,
+  checkPin, createSession, makeKiosk, screenLabel, deleteSession, ensureSetup, forgetMember, getSession, pinProblem, setProfile, setupPending, touch, unlockAdmin, whoIs,
   PROFILE_MS, SESSION_MS,
 } from '../src/auth.js';
 import { addMember, membersWithPin, setPin } from '../src/members.js';
@@ -87,7 +87,7 @@ test('lock never grows past 15 minutes', async () => {
 test('sessions expire, slide and can be deleted', async () => {
   const db = await freshDb();
   const [admin] = membersWithPin(db);
-  const a = createSession(db, admin, 0);
+  const a = createSession(db, admin, {}, 0);
   assert.ok(getSession(db, a, SESSION_MS - 1));
   assert.ok(getSession(db, a, 2 * SESSION_MS - 2), 'use extended it');
   assert.equal(getSession(db, a, 3 * SESSION_MS), null);
@@ -101,7 +101,7 @@ test('profiles and admin fall back to Household after two minutes without a touc
   const db = await freshDb();
   const [admin] = membersWithPin(db);
   const kid = addMember(db, { name: 'Mia', role: 'child' }).member;
-  const t = createSession(db, admin, 0);
+  const t = createSession(db, admin, {}, 0);
   assert.equal(whoIs(db, getSession(db, t, 0), 0).profile.id, admin.id, 'starts as whoever signed in');
   assert.equal(whoIs(db, getSession(db, t, 0), PROFILE_MS).profile.kind, 'household');
 
@@ -133,4 +133,25 @@ test('forgetting a member signs out screens their PIN signed in, except this one
   assert.ok(getSession(db, mine));
   assert.equal(getSession(db, other), null);
   assert.equal(whoIs(db, getSession(db, shared)).profile.kind, 'household');
+});
+
+test('screens get a readable name from the browser', () => {
+  assert.equal(screenLabel('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1'), 'Safari on iPhone');
+  assert.equal(screenLabel('Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36'), 'Chrome on Linux');
+  assert.equal(screenLabel('Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 Chrome/131.0 Safari/537.36 Edg/131.0'), 'Edge on Windows');
+  assert.equal(screenLabel(undefined), 'A screen');
+});
+
+test('a kiosk stays signed in when the PIN that paired it changes; a slide is reported', async () => {
+  const db = await freshDb();
+  const [admin] = membersWithPin(db);
+  const kiosk = createSession(db, admin, {}, 0), phone = createSession(db, admin, {}, 0);
+  makeKiosk(db, getSession(db, kiosk, 0), true);
+  forgetMember(db, admin.id);
+  assert.equal(getSession(db, phone, 0), null);
+  const row = getSession(db, kiosk, 2 * 24 * 3600_000);
+  assert.equal(row.kind, 'kiosk');
+  assert.equal(row.label, 'Kiosk');
+  assert.equal(row.slid, true, 'the hub sends the cookie again so the browser keeps it');
+  assert.equal(getSession(db, kiosk, 2 * 24 * 3600_000 + 1000).slid, false);
 });

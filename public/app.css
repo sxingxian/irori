@@ -165,3 +165,5 @@ main{padding:28px clamp(18px,3vw,44px) 140px;max-width:1360px;width:100%}
 #auditList{display:grid;gap:4px;margin-top:14px}#auditList .r{margin-top:0;justify-content:flex-start}
 .tag{flex:none;width:7.5em;font-size:13px;color:var(--mute)}
 #pinKey{margin-top:18px;width:100%}#pinKey:not([hidden])+#pinCancel{margin-top:8px}
+#screenList{display:grid;gap:4px;margin-top:14px}#screenList .r{margin-top:0}
+.h2gap{margin-top:32px}
