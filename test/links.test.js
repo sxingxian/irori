@@ -52,8 +52,8 @@ test('sync keeps the last good copy when a link fails, and sends the etag', asyn
 test('removing a link removes its events and the sealed link', async () => {
   const { db, vault, links } = setup([{ text: feed('One'), etag: null }]);
   const { link } = await links.add({ owner: 'home', name: 'Family', url: 'https://example.com/f.ics' });
-  assert.equal(links.remove(9, link.id).error, 'not_found');
-  assert.equal(links.remove('home', link.id).link.name, 'Family');
+  assert.equal((await links.remove(9, link.id)).error, 'not_found');
+  assert.equal((await links.remove('home', link.id)).link.name, 'Family');
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM events').get().n, 0);
   assert.equal(vault.peek(`ics:${link.id}`).saved, false);
 });
