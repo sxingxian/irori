@@ -139,17 +139,25 @@ export function whoIs(db, session, now = Date.now()) {
   const get = (id) => (live && id ? db.prepare('SELECT id, name, role FROM members WHERE id = ?').get(id) : undefined);
   const member = get(session.member_id);
   const admin = get(session.admin_id);
+  // Own-accounts mode holds only while the same member is still the one on the screen.
+  const self = member && session.self_id === member.id && member.role !== 'child' ? member : null;
   return {
     profile: member ? { kind: 'member', ...member } : live && session.guest ? { kind: 'guest', role: 'guest' } : { kind: 'household', role: 'household' },
     admin: admin?.role === 'admin' ? admin : null,
+    self,
     elevated: !!(member || admin || (live && session.guest)),
   };
 }
 
 export function setProfile(db, session, { memberId = null, guest = false }, now = Date.now()) {
   const keep = memberId !== null || guest;
-  db.prepare('UPDATE sessions SET member_id = ?, guest = ?, admin_id = NULL, until = ? WHERE token_hash = ?')
+  db.prepare('UPDATE sessions SET member_id = ?, guest = ?, admin_id = NULL, self_id = NULL, until = ? WHERE token_hash = ?')
     .run(memberId, guest ? 1 : 0, keep ? now + PROFILE_MS : 0, session.token_hash);
+}
+
+// A member opens their own linked accounts with their own PIN or passkey, as an admin opens Settings.
+export function unlockSelf(db, session, member, now = Date.now()) {
+  db.prepare('UPDATE sessions SET self_id = ?, until = ? WHERE token_hash = ? AND member_id = ?').run(member.id, now + PROFILE_MS, session.token_hash, member.id);
 }
 
 export function unlockAdmin(db, session, admin, now = Date.now()) {
@@ -172,4 +180,5 @@ export function forgetMember(db, memberId, keepToken) {
   db.prepare("DELETE FROM sessions WHERE signed_by = ? AND token_hash <> ? AND kind <> 'kiosk'").run(memberId, keep);
   db.prepare('UPDATE sessions SET member_id = NULL, until = 0 WHERE member_id = ? AND token_hash <> ?').run(memberId, keep);
   db.prepare('UPDATE sessions SET admin_id = NULL WHERE admin_id = ? AND token_hash <> ?').run(memberId, keep);
+  db.prepare('UPDATE sessions SET self_id = NULL WHERE self_id = ? AND token_hash <> ?').run(memberId, keep);
 }

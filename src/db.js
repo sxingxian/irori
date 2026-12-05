@@ -84,6 +84,12 @@ const MIGRATIONS = [
      updated_at INTEGER NOT NULL
    ) STRICT;
    CREATE INDEX events_by_day ON events (day, time);`,
+  // Linked calendars (kind 'ics'): when they last synced and why not. The link itself is sealed in the vault.
+  // Sessions gain "own accounts" mode: a member's own links, opened with their own PIN or passkey.
+  `ALTER TABLE calendars ADD COLUMN synced_at INTEGER;
+   ALTER TABLE calendars ADD COLUMN sync_error TEXT;
+   ALTER TABLE calendars ADD COLUMN etag TEXT;
+   ALTER TABLE sessions ADD COLUMN self_id INTEGER REFERENCES members(id) ON DELETE SET NULL;`,
 ];
 
 export function openDb(file) {

@@ -1,5 +1,6 @@
 // Who is using this screen, the admin gate on Settings, and Settings, Members.
 // The hub decides every permission; this page only shows what the hub allows.
+import { showLinks, closeLinkSheet } from './links.js';
 import { $, api, esc, pad, toast, wrongPin, MESSAGES, askPin, askNewPin, makePasskey, getPasskey, passkeysWork, setPasskeysHere, passkeysHere, drawPager, showHomeName } from './ui.js';
 
 const ROLE = { admin: 'Admin', adult: 'Adult', child: 'Child' };
@@ -137,6 +138,16 @@ function renderSettings() {
     : 'Confirm it’s you with an admin’s PIN or passkey. Settings close again when the screen goes back to Household.';
   $('#setUnlock').textContent = me.outside ? 'Use a passkey' : 'Continue as admin';
   $('#setOpen').hidden = !me.admin;
+  const adult = me.profile.kind === 'member' && me.profile.role === 'adult';
+  $('#selfUnlock').hidden = !adult || me.admin;
+  const selfMode = me.self && !me.admin;
+  $('#setSelf').hidden = !selfMode;
+  if (selfMode) {
+    $('#setLock').hidden = true;
+    $('#selfT').textContent = `${me.profile.name}’s accounts`;
+    showLinks({ box: $('#selfLinks'), owner: me.profile.id, fixed: true, onRefused: refresh });
+  }
+  if (!me.admin && !selfMode) closeLinkSheet();
   if (!me.admin) {
     // Nothing secret stays on the page once Settings close.
     $('#vaultTxt').innerHTML = 'Hidden<small>Showing it is written to the audit log.</small>';
@@ -147,6 +158,7 @@ function renderSettings() {
   for (const p of document.querySelectorAll('#setOpen [data-panel]')) p.hidden = p.dataset.panel !== stab;
   renderMembers();
   if (stab === 'security') { loadAudit(); loadScreens(); }
+  if (stab === 'ints') showLinks({ box: $('#adminLinks'), owner: 'home', members: me.members, onRefused: (r) => r.error === 'admin_required' && refresh() });
 }
 
 /* ---------- Settings, Security: signed-in screens and the kiosk */
@@ -200,6 +212,13 @@ async function unlock() {
   }
   const r = await askPin('An admin’s PIN', 'To open Settings.', (pin) => api('POST', '/api/admin', { pin }),
     (credential) => api('POST', '/api/passkeys/use', { credential, purpose: 'admin' }));
+  if (r) await refresh();
+}
+
+// An adult opens their own linked accounts with their own PIN or passkey; no admin needed.
+async function unlockSelf() {
+  const r = await askPin(`${me.profile.name}’s PIN`, 'To open your own accounts.', (pin) => api('POST', '/api/self', { pin }),
+    (credential) => api('POST', '/api/passkeys/use', { credential, purpose: 'self' }));
   if (r) await refresh();
 }
 
@@ -339,6 +358,8 @@ export function startPeople(first, changed) {
   });
 
   $('#setUnlock').addEventListener('click', unlock);
+  $('#selfUnlock').addEventListener('click', unlockSelf);
+  $('#selfDone').addEventListener('click', async () => { await api('DELETE', '/api/self'); location.hash = '#now'; await refresh(); });
   $('#stabs').addEventListener('click', (e) => { const t = pressIn($('#stabs'), e, 'st'); if (t) { stab = t; auditPg = 0; screenPg = 0; renderSettings(); } });
   $('#memList').addEventListener('click', (e) => { const id = e.target.closest('[data-sm]')?.dataset.sm; if (id) { selected = Number(id); renderMembers(); } });
   $('#memDetail').addEventListener('click', (e) => {
