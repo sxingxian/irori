@@ -13,17 +13,23 @@ const MSG = {
   too_many_links: 'Up to 10 linked calendars each.',
   vault_locked: 'Saved keys are locked on the hub. Put the recovery key back first (Settings, Security).',
   not_yours: 'Open your own accounts again with your PIN.',
-  no_app_key: 'An admin sets up the home’s Google app key first, in Settings, Integrations.',
-  bad_app_key: 'Google didn’t accept the home’s app key. An admin can set it up again.',
-  bad_client_id: 'That isn’t a client ID. It ends in .apps.googleusercontent.com.',
+  no_app_key: 'An admin sets up the home’s app key first, in Settings, Integrations.',
+  bad_app_key: 'The service didn’t accept the home’s app key. An admin can set it up again.',
+  bad_client_id: 'That isn’t a client ID. Copy it again.',
   bad_client_secret: 'That isn’t a client secret. Copy it again from Google Cloud.',
   google_unreachable: 'Google didn’t answer. Try again in a minute.',
+  microsoft_unreachable: 'Microsoft didn’t answer. Try again in a minute.',
   flow_expired: 'That code expired. Start again.',
-  signin_declined: 'The sign-in was cancelled on Google’s page.',
+  signin_declined: 'The sign-in was cancelled.',
   pick_a_calendar: 'Pick at least one calendar.',
   too_many_flows: 'Too many sign-ins at once. Try again in a few minutes.',
 };
-const ERR = { signin_expired: 'Sign-in expired. Remove it and sign in again', bad_app_key: 'The home’s Google app key was refused', no_app_key: 'The home’s Google app key is gone', google_unreachable: 'Couldn’t reach Google on the last try', link_unreachable: 'Couldn’t reach it on the last try', link_too_large: 'Too large to read', not_a_calendar: 'Not an ICS calendar any more', link_refused: 'Link refused', vault_locked: 'Saved keys are locked' };
+const ERR = { signin_expired: 'Sign-in expired. Remove it and sign in again', bad_app_key: 'The home’s app key was refused', no_app_key: 'The home’s app key is gone', google_unreachable: 'Couldn’t reach Google on the last try', microsoft_unreachable: 'Couldn’t reach Microsoft on the last try', link_unreachable: 'Couldn’t reach it on the last try', link_too_large: 'Too large to read', not_a_calendar: 'Not an ICS calendar any more', link_refused: 'Link refused', vault_locked: 'Saved keys are locked' };
+// The sign-in page each service uses. Fixed here, not taken from the hub's reply.
+const PROVIDERS = {
+  google: { label: 'Google', page: 'https://www.google.com/device', short: 'google.com/device' },
+  microsoft: { label: 'Microsoft', page: 'https://microsoft.com/devicelogin', short: 'microsoft.com/devicelogin' },
+};
 const ICON = {
   sync: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16M20 20v-4h-4"/></svg>',
   remove: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg>',
@@ -36,13 +42,13 @@ function ago(t) {
 }
 
 // One place on the page shows links at a time: { box, owner, members?, onRefused }.
-let view = null, list = [], googleReady = false;
+let view = null, list = [], ready = {};
 
 async function load() {
   const r = await api('GET', `/api/links?owner=${encodeURIComponent(view.owner)}`);
   if (r.status !== 200) { list = []; draw(); return view.onRefused?.(r); }
   list = r.links;
-  googleReady = r.googleReady;
+  ready = r.ready ?? {};
   draw();
 }
 
@@ -55,19 +61,20 @@ function draw() {
     ? 'Everyone at home sees these, except guests.'
     : `${ownerName ? `${esc(ownerName)}’s own` : 'Your own'} calendars. They show when ${ownerName ? esc(ownerName) : 'you'} use${ownerName ? 's' : ''} the screen, and on the household screen only when shared.`;
   box.innerHTML = `${tabs}<p class="meta">${note}</p>`
-    + `<div class="rows lrows">${list.map((l) => `<div class="r"><div class="txt">${esc(l.name)}<small${l.error ? ' class="bad"' : ''}>${l.kind === 'google' ? `Google · ${esc(l.account)} · ` : ''}${l.error ? `${ERR[l.error] ?? 'Sync failed'} · ` : ''}${ago(l.syncedAt)} · ${l.count} event${l.count === 1 ? '' : 's'}</small></div>`
+    + `<div class="rows lrows">${list.map((l) => `<div class="r"><div class="txt">${esc(l.name)}<small${l.error ? ' class="bad"' : ''}>${PROVIDERS[l.kind] ? `${PROVIDERS[l.kind].label} · ${esc(l.account)} · ` : ''}${l.error ? `${ERR[l.error] ?? 'Sync failed'} · ` : ''}${ago(l.syncedAt)} · ${l.count} event${l.count === 1 ? '' : 's'}</small></div>`
       + `<div class="acts tight"><button class="pill ib" type="button" data-lsync="${l.id}" aria-label="Sync ${esc(l.name)} now" title="Sync now">${ICON.sync}</button>`
       + `<button class="pill ib" type="button" data-lrm="${l.id}" aria-label="Remove ${esc(l.name)}" title="Remove">${ICON.remove}</button></div></div>`).join('')
       || '<p class="empty">No linked calendars. The calendar on the hub works without any.</p>'}</div>`
-    + `<div class="acts">${googleReady ? '<button class="pill" type="button" data-gstart>Sign in with Google</button>' : ''}<button class="pill" type="button" data-ladd>Add an ICS link</button></div>`
-    + (googleReady ? '' : '<p class="meta">To sign in with Google instead, an admin sets up the home’s Google app key below, in Integrations.</p>');
+    + `<div class="acts">${Object.keys(PROVIDERS).filter((k) => ready[k]).map((k) => `<button class="pill" type="button" data-gstart="${k}">Sign in with ${PROVIDERS[k].label}</button>`).join('')}<button class="pill" type="button" data-ladd>Add an ICS link</button></div>`
+    + (Object.keys(PROVIDERS).every((k) => ready[k]) ? '' : `<p class="meta">To sign in with ${Object.keys(PROVIDERS).filter((k) => !ready[k]).map((k) => PROVIDERS[k].label).join(' or ')} instead, an admin sets up the home’s app key in Settings, Integrations.</p>`);
 }
 
 async function onClick(e) {
   const scope = e.target.closest('[data-lscope]')?.dataset.lscope;
   if (scope) { view.owner = scope === 'home' ? 'home' : Number(scope); return load(); }
   if (e.target.closest('[data-ladd]')) return openSheet();
-  if (e.target.closest('[data-gstart]')) return startGoogle();
+  const signIn = e.target.closest('[data-gstart]')?.dataset.gstart;
+  if (PROVIDERS[signIn]) return startSignIn(signIn);
   const sync = e.target.closest('[data-lsync]');
   if (sync) {
     sync.disabled = true;
@@ -96,7 +103,7 @@ function openSheet() {
   $('#linkName').focus();
 }
 export function closeLinkSheet() {
-  closeGoogle();
+  closeSignIn();
   closeApp();
   if ($('#linkSheet').hidden) return;
   $('#linkSheet').hidden = true;
@@ -118,13 +125,17 @@ async function save(e) {
   toast(`Linked “${r.link.name}”, ${r.link.count} event${r.link.count === 1 ? '' : 's'}. It refreshes every 5 minutes.`);
 }
 
-/* ---------- Google: a code to type on any phone, then pick calendars */
+/* ---------- Google or Microsoft: a code to type on any phone, then pick calendars */
 let flow = null, pollTimer = null;
-async function startGoogle() {
+async function startSignIn(provider) {
   const owner = view.owner;
-  const r = await api('POST', '/api/links/google/start', { owner });
+  const r = await api('POST', `/api/links/${provider}/start`, { owner });
   if (r.status !== 200) return toast(MSG[r.error] ?? 'That did not work. Try again.');
-  flow = { id: r.flowId, owner, until: Date.now() + r.expiresIn * 1000 };
+  flow = { provider, id: r.flowId, owner, until: Date.now() + r.expiresIn * 1000 };
+  const p = PROVIDERS[provider];
+  $('#gT').textContent = `Sign in with ${p.label}`;
+  $('#gLink').href = p.page;
+  $('#gLink').textContent = p.short;
   $('#gCode').textContent = r.userCode;
   $('#gWait').textContent = 'Waiting for you to sign in…';
   $('#gStep1').hidden = false;
@@ -133,16 +144,16 @@ async function startGoogle() {
   $('#app').inert = true;
   $('#gSheet').hidden = false;
   $('#gSheet .sheet').focus();
-  pollGoogle();
+  pollSignIn();
 }
-async function pollGoogle() {
+async function pollSignIn() {
   clearTimeout(pollTimer);
   if (!flow) return;
-  if (Date.now() > flow.until) { closeGoogle(); return toast(MSG.flow_expired); }
-  const r = await api('POST', '/api/links/google/poll', { owner: flow.owner, flowId: flow.id });
+  if (Date.now() > flow.until) { closeSignIn(); return toast(MSG.flow_expired); }
+  const r = await api('POST', `/api/links/${flow.provider}/poll`, { owner: flow.owner, flowId: flow.id });
   if (!flow) return;
-  if (r.error) { closeGoogle(); return toast(MSG[r.error] ?? 'That did not work. Try again.'); }
-  if (r.pending) { pollTimer = setTimeout(pollGoogle, 3000); return; }
+  if (r.error) { closeSignIn(); return toast(MSG[r.error] ?? 'That did not work. Try again.'); }
+  if (r.pending) { pollTimer = setTimeout(pollSignIn, 3000); return; }
   $('#gWho').textContent = `Signed in as ${r.email}. Pick the calendars this home should show.`;
   $('#gCals').innerHTML = r.calendars.map((c, i) => `<label><input type="checkbox" value="${i}"${c.primary ? ' checked' : ''}><span>${esc(c.name)}${c.primary ? ' <span class="mute">· main</span>' : ''}</span></label>`).join('');
   flow.calendars = r.calendars;
@@ -151,18 +162,18 @@ async function pollGoogle() {
   $('#gAdd').hidden = false;
   $('#gCals input')?.focus();
 }
-async function finishGoogle(e) {
+async function finishSignIn(e) {
   e.preventDefault();
   if (!flow?.calendars) return;
   const remoteIds = [...document.querySelectorAll('#gCals input:checked')].map((x) => flow.calendars[Number(x.value)]?.remoteId).filter(Boolean);
   if (!remoteIds.length) return toast(MSG.pick_a_calendar);
-  const r = await api('POST', '/api/links/google/finish', { owner: flow.owner, flowId: flow.id, remoteIds });
-  if (r.status !== 201) { if (r.error === 'flow_expired') closeGoogle(); return toast(MSG[r.error] ?? 'That did not work. Try again.'); }
-  closeGoogle();
+  const r = await api('POST', `/api/links/${flow.provider}/finish`, { owner: flow.owner, flowId: flow.id, remoteIds });
+  if (r.status !== 201) { if (r.error === 'flow_expired') closeSignIn(); return toast(MSG[r.error] ?? 'That did not work. Try again.'); }
+  closeSignIn();
   if (view) { list = r.links; draw(); }
   toast(`Linked ${r.added} calendar${r.added === 1 ? '' : 's'} from ${r.account}. They refresh every 5 minutes.`);
 }
-function closeGoogle() {
+function closeSignIn() {
   clearTimeout(pollTimer);
   flow = null;
   if ($('#gSheet').hidden) return;
@@ -171,32 +182,45 @@ function closeGoogle() {
   view?.box.querySelector('[data-gstart]')?.focus();
 }
 
-/* ---------- the home's Google app key (admins, Settings, Integrations) */
-async function drawApp() {
-  const r = await api('GET', '/api/google/app');
+/* ---------- the home's app keys (admins, Settings, Integrations): #gapp… for Google, #mapp… for Microsoft */
+const APPS = {
+  google: { el: 'gapp', fields: () => ({ clientId: $('#gappId').value.trim(), clientSecret: $('#gappSecret').value.trim() }) },
+  microsoft: { el: 'mapp', fields: () => ({ clientId: $('#mappId').value.trim() }) },
+};
+const day = (t) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+async function drawApp(k) {
+  const r = await api('GET', `/api/apps/${k}`);
   if (r.status !== 200) return;
-  $('#gappTxt').innerHTML = r.saved ? `Saved<small>People can sign in with Google. Saved ${esc(new Date(r.updatedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }))}.</small>` : 'Not set up<small>Lets people sign in with Google to link their calendars.</small>';
-  $('#gappSet').textContent = r.saved ? 'Replace' : 'Set up';
-  $('#gappDel').hidden = !r.saved;
+  const { el } = APPS[k], label = PROVIDERS[k].label;
+  $(`#${el}Txt`).innerHTML = r.saved ? `Saved<small>People can sign in with ${label}. Saved ${esc(day(r.updatedAt))}.</small>` : `Not set up<small>Lets people sign in with ${label} to link their calendars.</small>`;
+  $(`#${el}Set`).textContent = r.saved ? 'Replace' : 'Set up';
+  $(`#${el}Del`).hidden = !r.saved;
 }
-export function showGoogleApp() { drawApp(); }
-function openApp() { $('#gappForm').reset(); $('#app').inert = true; $('#gappSheet').hidden = false; $('#gappId').focus(); }
-function closeApp() { if ($('#gappSheet').hidden) return; $('#gappSheet').hidden = true; $('#app').inert = false; $('#gappSet').focus(); }
-async function saveApp(e) {
+export function showAppKeys() { for (const k of Object.keys(APPS)) drawApp(k); }
+function openApp(k) { const { el } = APPS[k]; $(`#${el}Form`).reset(); $('#app').inert = true; $(`#${el}Sheet`).hidden = false; $(`#${el}Id`).focus(); }
+function closeApp() {
+  for (const { el } of Object.values(APPS)) {
+    if ($(`#${el}Sheet`).hidden) continue;
+    $(`#${el}Sheet`).hidden = true;
+    $('#app').inert = false;
+    $(`#${el}Set`).focus();
+  }
+}
+async function saveApp(k, e) {
   e.preventDefault();
-  const r = await api('PUT', '/api/google/app', { clientId: $('#gappId').value.trim(), clientSecret: $('#gappSecret').value.trim() });
+  const r = await api('PUT', `/api/apps/${k}`, APPS[k].fields());
   if (r.status !== 200) return toast(MSG[r.error] ?? 'That did not save. Try again.');
   closeApp();
-  await drawApp();
+  await drawApp(k);
   if (view) load();
-  toast('Google app key saved. People can sign in with Google now.');
+  toast(`${PROVIDERS[k].label} app key saved. People can sign in with ${PROVIDERS[k].label} now.`);
 }
-async function removeApp() {
-  const r = await api('DELETE', '/api/google/app');
+async function removeApp(k) {
+  const r = await api('DELETE', `/api/apps/${k}`);
   if (r.status !== 200) return toast(MSG[r.error] ?? 'That did not work. Try again.');
-  await drawApp();
+  await drawApp(k);
   if (view) load();
-  toast('Google app key removed. Linked Google calendars stop syncing until it’s set up again.');
+  toast(`${PROVIDERS[k].label} app key removed. Linked ${PROVIDERS[k].label} calendars stop syncing until it’s set up again.`);
 }
 
 let started = false;
@@ -205,13 +229,15 @@ export function showLinks(next) {
     started = true;
     $('#linkForm').addEventListener('submit', save);
     $('#linkCancel').addEventListener('click', closeLinkSheet);
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeLinkSheet(); closeGoogle(); closeApp(); } });
-    $('#gCancel').addEventListener('click', closeGoogle);
-    $('#gStep2').addEventListener('submit', finishGoogle);
-    $('#gappSet').addEventListener('click', openApp);
-    $('#gappCancel').addEventListener('click', closeApp);
-    $('#gappForm').addEventListener('submit', saveApp);
-    $('#gappDel').addEventListener('click', removeApp);
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeLinkSheet(); closeSignIn(); closeApp(); } });
+    $('#gCancel').addEventListener('click', closeSignIn);
+    $('#gStep2').addEventListener('submit', finishSignIn);
+    for (const [k, { el }] of Object.entries(APPS)) {
+      $(`#${el}Set`).addEventListener('click', () => openApp(k));
+      $(`#${el}Cancel`).addEventListener('click', closeApp);
+      $(`#${el}Form`).addEventListener('submit', (e) => saveApp(k, e));
+      $(`#${el}Del`).addEventListener('click', () => removeApp(k));
+    }
   }
   if (view?.box !== next.box) next.box.addEventListener('click', onClick);
   if (view && view.box !== next.box) view.box.removeEventListener('click', onClick);
