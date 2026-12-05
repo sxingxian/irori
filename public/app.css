@@ -172,3 +172,43 @@ main{padding:28px clamp(18px,3vw,44px) 140px;max-width:1360px;width:100%}
 .pager{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px}
 .pager span{font-size:13px;color:var(--mute)}
 .pill.ib{width:44px;padding:0}.pager .pill:disabled{opacity:.35;pointer-events:none}
+
+/* now: clock and weather on the left, the day's cards on the right */
+.now{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:18px;align-items:start}
+.stack2{display:grid;gap:18px;margin-top:6vh}
+.now .clock{font-size:clamp(72px,8.6vw,168px);white-space:nowrap}
+.ev{display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:4px 16px;padding:10px 0;align-items:baseline;overflow-wrap:anywhere}
+.ev+.ev{border-top:1px solid var(--step2)}
+.ev .t{font-size:20px;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ev small{display:block;color:var(--mute);font-size:13px}.ev small .wh{display:block}
+.ev .acts{margin-top:8px}
+#nextUp{margin-top:6px}
+
+/* calendar colours: the household's is the lamp, each person's its own */
+.k0{--c:var(--lamp)}.k1{--c:#e8833a}.k2{--c:#4f9a6e}.k3{--c:#5b7fd6}.k4{--c:#b5577b}.k5{--c:#3a9aa8}.k6{--c:#8a6fd1}
+.src{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--mute);white-space:nowrap}
+.src i{width:8px;height:8px;border-radius:50%;background:var(--c)}
+
+/* calendar */
+.cal{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:18px;align-items:start}
+.calbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.calbar .solid{margin-left:auto}
+.caltitle{margin:18px 0 12px}
+.caltitle:focus{outline:none}
+.wk{display:grid;gap:6px}
+.wd{display:grid;grid-template-columns:64px minmax(0,1fr);gap:10px;align-items:start;padding:6px;border-radius:16px;background:var(--step)}.wd.istoday{box-shadow:inset 0 0 0 1.5px var(--lamp)}
+.wdh{display:grid;justify-items:start;padding:4px 6px;border-radius:10px;text-align:left;line-height:1.15}.wdh small{color:var(--mute);font-size:12px}.wdh b{font-size:22px;font-weight:400;font-variant-numeric:tabular-nums}
+.wde{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:4px;align-content:start}.free{color:var(--mute);font-size:13px;padding:8px 0}
+.cev{display:block;width:100%;text-align:left;padding:6px 8px;border-radius:10px;background:var(--step);box-shadow:inset 3px 0 0 var(--c);font-size:13px;line-height:1.3;overflow:hidden;overflow-wrap:anywhere}.cev span{display:block;color:var(--mute);font-size:12px;font-variant-numeric:tabular-nums}
+.mh,.mo{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}.mh{margin-bottom:4px;font-size:12px;color:var(--mute);padding-left:8px}
+.md{display:grid;align-content:start;gap:3px;min-height:104px;padding:6px 8px;border-radius:12px;background:var(--step);text-align:left;font-size:12px;line-height:1.3}
+.md b{display:inline-grid;place-items:center;justify-self:start;min-width:26px;height:26px;margin-left:-4px;border-radius:13px;font-weight:500;font-size:14px;font-variant-numeric:tabular-nums}.md.istoday b{background:var(--lamp);color:var(--lampink)}.md.out{opacity:.38}
+.md .me{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:6px;box-shadow:inset 2px 0 0 var(--c)}.md .more{color:var(--mute)}.md .dots{display:none;gap:3px;margin:0;height:auto;justify-content:flex-start}.md .dots i{width:6px;height:6px;border-radius:50%;background:var(--c)}
+#accts{display:grid;gap:4px;margin-top:14px}#accts .r{margin-top:0}
+.evform{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}.evform .full{grid-column:1/-1}
+@media(max-width:1100px){.now,.cal{grid-template-columns:minmax(0,1fr)}.stack2{margin-top:0}.now .clock{font-size:clamp(72px,15vw,168px)}}
+@media(max-width:760px){
+ .calbar .solid{margin-left:0}
+ .wd{grid-template-columns:52px minmax(0,1fr)}.wde{grid-template-columns:minmax(0,1fr)}
+ .md{min-height:58px;padding:4px}.md b{margin-left:0;font-size:13px}.md .me,.md .more{display:none}.md .dots{display:flex;flex-wrap:wrap}.mh{padding-left:4px}
+}
+@media(max-width:560px){.evform{grid-template-columns:minmax(0,1fr)}}

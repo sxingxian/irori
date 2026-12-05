@@ -223,6 +223,28 @@ test('admins name the home, 1 to 6 characters', async () => {
   await call('PUT', '/api/home', { name: 'irori' }, cookie);
 });
 
+test('the calendar follows the profile on the screen', async () => {
+  const cookie = adminCookie;
+  await call('POST', '/api/profile', { to: 'household' }, cookie);
+  const cal = await get('/api/calendar?from=2026-12-01&to=2026-12-31', cookie);
+  assert.deepEqual(cal.calendars.map((c) => c.name), ['Household']);
+  assert.equal((await get('/api/calendar?from=2026-12-01', cookie)).error, 'bad_range');
+  const added = await call('POST', '/api/events', { calendarId: 1, day: '2026-12-24', time: '18:30', name: 'Dinner', place: '' }, cookie);
+  assert.equal(added.status, 201);
+  assert.equal((await call('POST', '/api/events', { calendarId: 1, day: '2026-12-24', name: '' }, cookie)).error, 'bad_name');
+  assert.equal((await call('POST', '/api/events', { calendarId: 999, day: '2026-12-24', name: 'X' }, cookie)).status, 404);
+  assert.equal((await call('PATCH', `/api/events/${added.event.id}`, { day: '2026-12-25', time: '', name: 'Lunch' }, cookie)).event.time, null);
+
+  await call('POST', '/api/profile', { to: 'guest' }, cookie);
+  assert.deepEqual((await get('/api/calendar?from=2026-12-01&to=2026-12-31', cookie)).events, [], 'guests see no calendar');
+  assert.equal((await call('DELETE', `/api/events/${added.event.id}`, {}, cookie)).status, 404);
+  assert.equal((await call('PUT', '/api/calendars/1', { shared: true }, cookie)).status, 404);
+
+  await call('POST', '/api/profile', { to: 'household' }, cookie);
+  assert.equal((await call('PUT', '/api/calendars/1', { shared: true }, cookie)).error, 'not_yours', 'nobody owns the household calendar');
+  assert.equal((await call('DELETE', `/api/events/${added.event.id}`, {}, cookie)).status, 200);
+});
+
 test('changing your own PIN needs the current one and signs out its other screens', async () => {
   const [admin] = (await get('/api/me', adminCookie)).members;
   const other = cookieOf(await json('POST', '/api/session', { pin: '4719' }));

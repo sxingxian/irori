@@ -1,5 +1,6 @@
 import { startWeather } from './weather.js';
 import { startPeople } from './people.js';
+import { startCalendar, calendarFor } from './calendar.js';
 import { $, api, pad, toast, wrongPin, MESSAGES, askNewPin, PASSKEY, getPasskey, passkeysWork, setPasskeysHere, showHomeName } from './ui.js';
 
 const SETUP_PIN = '8888';
@@ -46,11 +47,12 @@ async function setupPin(memberId) {
   }
 }
 
-// Children and guests never see Settings; the hub refuses its routes to them anyway.
-const HIDE = { child: ['settings'], guest: ['settings'] };
+// Children and guests never see Settings, and guests no calendar; the hub refuses them anyway.
+const HIDE = { child: ['settings'], guest: ['settings', 'calendar'] };
+const VIEWS = ['now', 'calendar', 'settings'];
 let role = 'household';
 function route() {
-  let view = location.hash === '#settings' ? 'settings' : 'now';
+  let view = VIEWS.find((v) => location.hash === `#${v}`) ?? 'now';
   const hide = HIDE[role] ?? [];
   root.dataset.who = role;
   if (hide.includes(view)) { view = 'now'; history.replaceState(null, '', '#now'); }
@@ -90,11 +92,13 @@ $('#app').hidden = false;
 if (me.mustChangePin) { await setupPin(me.setupMemberId); me = await api('GET', '/api/me'); }
 else pad.close();
 
+startCalendar();
 // Whenever the person using the screen changes, the greeting and the menu follow.
 startPeople(me, (profile) => {
   role = profile.role;
   person = profile.kind === 'member' ? profile.name : null;
   route();
+  calendarFor(profile);
   tick();
 });
 startWeather({ api, toast });

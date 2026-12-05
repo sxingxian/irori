@@ -7,6 +7,7 @@ import {
 } from './auth.js';
 import { audit, auditPage } from './audit.js';
 import { getSetting, setSetting } from './db.js';
+import { addEvent, listEvents, removeEvent, setShared, updateEvent } from './calendar.js';
 import { createPasskeys, listPasskeys, relyingParty, removePasskey } from './passkeys.js';
 import { addMember, clearPin, getMember, listMembers, membersWithPin, removeMember, setPin, updateMember, HAS_PIN } from './members.js';
 
@@ -265,6 +266,25 @@ export function createHub({ db, weather, vault, publicDir, allowedHosts = [] }) 
     }
 
     if (route === 'GET /api/weather') return send(res, 200, weather.get());
+
+    // The calendar follows whoever is using the screen; the hub decides what they see and change.
+    const CAL_STATUS = { not_found: 404, read_only: 403, not_yours: 403 };
+    const calReply = (result, ok = 200) => (result.error ? send(res, CAL_STATUS[result.error] ?? 422, { error: result.error }) : send(res, ok, result));
+
+    if (route === 'GET /api/calendar') return calReply(listEvents(db, who.profile, query.get('from'), query.get('to')));
+    if (route === 'POST /api/events') return calReply(addEvent(db, who.profile, await readJson(req)), 201);
+
+    const ev = path.match(/^\/api\/events\/(\d{1,12})$/);
+    if (ev && req.method === 'PATCH') return calReply(updateEvent(db, who.profile, Number(ev[1]), await readJson(req)));
+    if (ev && req.method === 'DELETE') return calReply(removeEvent(db, who.profile, Number(ev[1])));
+
+    const cal = path.match(/^\/api\/calendars\/(\d{1,9})$/);
+    if (cal && req.method === 'PUT') {
+      const { shared } = await readJson(req);
+      const result = setShared(db, who.profile, Number(cal[1]), shared);
+      if (!result.error) audit(db, who.profile.name, shared ? 'Shared their calendar with the household' : 'Stopped sharing their calendar');
+      return calReply(result);
+    }
 
     if (!who.admin) return send(res, 403, { error: 'admin_required' });
     const by = who.admin.name;

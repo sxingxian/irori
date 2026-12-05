@@ -61,6 +61,29 @@ const MIGRATIONS = [
      last4 TEXT NOT NULL,
      updated_at INTEGER NOT NULL
    ) STRICT;`,
+  // Calendars: the household's own (id 1) and one per member, kept on the hub ('hub'). Linked calendars
+  // from outside come later as more rows of another kind. Removing a member removes theirs.
+  `CREATE TABLE calendars (
+     id INTEGER PRIMARY KEY,
+     owner_id INTEGER REFERENCES members(id) ON DELETE CASCADE,
+     kind TEXT NOT NULL DEFAULT 'hub',
+     name TEXT,
+     shared INTEGER NOT NULL DEFAULT 0 CHECK (shared IN (0, 1))
+   ) STRICT;
+   CREATE UNIQUE INDEX one_hub_calendar_each ON calendars (owner_id) WHERE kind = 'hub';
+   INSERT INTO calendars (id, owner_id) VALUES (1, NULL);
+   CREATE TABLE events (
+     id INTEGER PRIMARY KEY,
+     calendar_id INTEGER NOT NULL REFERENCES calendars(id) ON DELETE CASCADE,
+     day TEXT NOT NULL,
+     time TEXT,
+     name TEXT NOT NULL,
+     place TEXT NOT NULL DEFAULT '',
+     created_by INTEGER REFERENCES members(id) ON DELETE SET NULL,
+     created_at INTEGER NOT NULL,
+     updated_at INTEGER NOT NULL
+   ) STRICT;
+   CREATE INDEX events_by_day ON events (day, time);`,
 ];
 
 export function openDb(file) {
