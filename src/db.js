@@ -37,6 +37,17 @@ const MIGRATIONS = [
    CREATE TRIGGER audit_no_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT, 'audit is append-only'); END;
    CREATE TRIGGER audit_no_early_delete BEFORE DELETE ON audit WHEN old.at > CAST(unixepoch('subsec') * 1000 AS INTEGER) - 31536000000
      BEGIN SELECT RAISE(ABORT, 'audit entries are kept for a year'); END;`,
+  // Passkeys. Only the public key is kept; the private key never leaves the person's device.
+  `CREATE TABLE passkeys (
+     id TEXT PRIMARY KEY,
+     member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+     public_key TEXT NOT NULL,
+     counter INTEGER NOT NULL DEFAULT 0,
+     created_at INTEGER NOT NULL,
+     last_used INTEGER
+   ) STRICT;
+   CREATE INDEX passkeys_member ON passkeys(member_id);
+   ALTER TABLE members ADD COLUMN handle TEXT;`,
 ];
 
 export function openDb(file) {

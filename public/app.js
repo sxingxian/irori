@@ -1,6 +1,6 @@
 import { startWeather } from './weather.js';
 import { startPeople } from './people.js';
-import { $, api, pad, toast, wrongPin, MESSAGES, askNewPin } from './ui.js';
+import { $, api, pad, toast, wrongPin, MESSAGES, askNewPin, PASSKEY, getPasskey, passkeysWork, setPasskeysHere } from './ui.js';
 
 const SETUP_PIN = '8888';
 
@@ -15,10 +15,17 @@ function applyDisplay() {
 }
 applyDisplay();
 
-async function signIn() {
-  pad.open({ cancellable: false });
+async function signIn(passkey) {
+  pad.open({ cancellable: false, passkey });
   for (;;) {
-    const r = await api('POST', '/api/session', { pin: await pad.ask('Enter PIN', 'Any admin’s or adult’s PIN signs this screen in.') });
+    const pin = await pad.ask('Enter PIN', 'Any admin’s or adult’s PIN signs this screen in.');
+    let r;
+    if (pin === PASSKEY) {
+      const credential = await getPasskey();
+      if (!credential) { pad.say('The passkey was not used. Try again, or use a PIN.', true); continue; }
+      r = await api('POST', '/api/passkeys/signin', { credential });
+      if (r.status === 401) { pad.say('That passkey is not known here. Use a PIN.', true); continue; }
+    } else r = await api('POST', '/api/session', { pin });
     if (r.status === 200) return r.mustChangePin;
     if (r.error === 'locked') await pad.lock(r.retryAfter);
     else if (r.error === 'wrong_pin') pad.say(wrongPin(r), true);
@@ -75,7 +82,7 @@ addEventListener('hashchange', route);
 
 let me = await api('GET', '/api/me');
 if (!me.signedIn) {
-  await signIn();
+  await signIn(me.passkeysHere && passkeysWork());
   me = await api('GET', '/api/me');
 }
 $('#app').hidden = false;

@@ -69,7 +69,7 @@ const call = async (method, path, body, cookie) => { const r = await json(method
 let adminCookie;
 
 test('full first-run flow: 8888, forced change, new PIN', async () => {
-  assert.deepEqual(await (await fetch(base + '/api/me')).json(), { signedIn: false });
+  assert.deepEqual(await (await fetch(base + '/api/me')).json(), { signedIn: false, passkeysHere: false });
   assert.equal((await fetch(base + '/api/anything')).status, 401);
   assert.equal((await fetch(base + '/api/weather')).status, 401, 'weather needs sign-in');
 

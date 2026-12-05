@@ -6,9 +6,9 @@ export const HAS_PIN = (role) => role !== 'child';
 const MAX_MEMBERS = 20;
 
 // What a screen may know about a member: never the hash.
-const view = (m) => ({ id: m.id, name: m.name, role: m.role, pin: !HAS_PIN(m.role) ? 'none' : m.pin_is_default ? 'setup' : m.pin_hash ? 'set' : 'unset' });
+const view = (m) => ({ id: m.id, name: m.name, role: m.role, passkeys: m.passkeys ?? 0, pin: !HAS_PIN(m.role) ? 'none' : m.pin_is_default ? 'setup' : m.pin_hash ? 'set' : 'unset' });
 
-export const listMembers = (db) => db.prepare('SELECT * FROM members ORDER BY created_at, id').all().map(view);
+export const listMembers = (db) => db.prepare('SELECT m.*, (SELECT COUNT(*) FROM passkeys p WHERE p.member_id = m.id) AS passkeys FROM members m ORDER BY created_at, id').all().map(view);
 export const getMember = (db, id) => (Number.isSafeInteger(id) ? db.prepare('SELECT * FROM members WHERE id = ?').get(id) : undefined);
 export const membersWithPin = (db, roles = ['admin', 'adult']) => db.prepare(`SELECT * FROM members WHERE pin_hash IS NOT NULL AND role IN (${roles.map(() => '?').join(',')}) ORDER BY id`).all(...roles);
 
@@ -41,6 +41,8 @@ export function updateMember(db, id, { name, role }) {
   const next = { name: name?.trim() ?? m.name, role: role ?? m.role };
   // Becoming a child drops the PIN; a child never has one.
   const dropPin = !HAS_PIN(next.role) && m.pin_hash;
+  // A child has no passkeys either; theirs go with the PIN.
+  if (!HAS_PIN(next.role)) db.prepare('DELETE FROM passkeys WHERE member_id = ?').run(id);
   db.prepare('UPDATE members SET name = ?, role = ?, pin_hash = CASE WHEN ? THEN NULL ELSE pin_hash END, pin_is_default = CASE WHEN ? THEN 0 ELSE pin_is_default END WHERE id = ?')
     .run(next.name, next.role, dropPin ? 1 : 0, dropPin ? 1 : 0, id);
   return { member: view(getMember(db, id)), pinDropped: !!dropPin };
