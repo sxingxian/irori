@@ -49,7 +49,8 @@ export async function checkPin(db, pin, candidates, now = Date.now()) {
   if (wait) return { ok: false, retryAfter: Math.ceil(wait / 1000) };
   const fails = Number(getSetting(db, 'pin_fails') ?? 0) + 1;
   setSetting(db, 'pin_fails', fails);
-  if (fails >= MAX_TRIES) {
+  const justLocked = fails >= MAX_TRIES;
+  if (justLocked) {
     const level = Number(getSetting(db, 'pin_lock_level') ?? 0) + 1;
     setSetting(db, 'pin_lock_level', level);
     setSetting(db, 'pin_locked_until', now + Math.min(FIRST_LOCK_MS * 2 ** (level - 1), MAX_LOCK_MS));
@@ -64,7 +65,7 @@ export async function checkPin(db, pin, candidates, now = Date.now()) {
     }
   }
   const left = lockedFor(db, now);
-  return left ? { ok: false, retryAfter: Math.ceil(left / 1000) } : { ok: false, triesLeft: MAX_TRIES - fails };
+  return left ? { ok: false, retryAfter: Math.ceil(left / 1000), justLocked } : { ok: false, triesLeft: MAX_TRIES - fails };
 }
 
 // A new hub, or one upgrading from the single household PIN, gets its first admin here.

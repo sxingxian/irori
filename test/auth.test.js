@@ -55,15 +55,15 @@ test('five wrong tries lock for 30 s, doubling, and a right PIN resets', async (
   const db = await freshDb();
   let now = 1_000_000;
   for (let i = 1; i <= 4; i++) assert.deepEqual(await checkPin(db, '1111', membersWithPin(db), now), { ok: false, triesLeft: 5 - i });
-  assert.deepEqual(await checkPin(db, '1111', membersWithPin(db), now), { ok: false, retryAfter: 30 });
+  assert.deepEqual(await checkPin(db, '1111', membersWithPin(db), now), { ok: false, retryAfter: 30, justLocked: true });
   assert.deepEqual(await checkPin(db, '8888', membersWithPin(db), now + 1000), { ok: false, retryAfter: 29 }, 'even the right PIN waits');
   now += 30_000;
   for (let i = 0; i < 4; i++) await checkPin(db, '1111', membersWithPin(db), now);
-  assert.deepEqual(await checkPin(db, '1111', membersWithPin(db), now), { ok: false, retryAfter: 60 });
+  assert.deepEqual(await checkPin(db, '1111', membersWithPin(db), now), { ok: false, retryAfter: 60, justLocked: true });
   now += 60_000;
   assert.equal((await checkPin(db, '8888', membersWithPin(db), now)).ok, true);
   for (let i = 0; i < 4; i++) await checkPin(db, '1111', membersWithPin(db), now);
-  assert.deepEqual(await checkPin(db, '1111', membersWithPin(db), now), { ok: false, retryAfter: 30 }, 'back to 30 s after a success');
+  assert.deepEqual(await checkPin(db, '1111', membersWithPin(db), now), { ok: false, retryAfter: 30, justLocked: true }, 'back to 30 s after a success');
 });
 
 test('parallel guesses cannot get past the limit', async () => {

@@ -3,8 +3,9 @@ import { readFile } from 'node:fs/promises';
 import { isIP } from 'node:net';
 import { extname, join, resolve, sep } from 'node:path';
 import {
-  checkPin, createSession, deleteSession, forgetMember, getSession, setProfile, setupPending, touch, unlockAdmin, whoIs, SESSION_MS,
+  checkPin, createSession, MAX_TRIES, deleteSession, forgetMember, getSession, setProfile, setupPending, touch, unlockAdmin, whoIs, SESSION_MS,
 } from './auth.js';
+import { audit, auditPage } from './audit.js';
 import { addMember, clearPin, getMember, listMembers, membersWithPin, removeMember, setPin, updateMember, HAS_PIN } from './members.js';
 
 const COOKIE = 'irori_session';
@@ -86,6 +87,9 @@ async function serveStatic(req, res, publicDir) {
   }
 }
 
+const ROLE_WORD = { admin: 'an Admin', adult: 'an Adult', child: 'a Child' };
+const actorOf = (w) => w.admin?.name ?? (w.profile.kind === 'member' ? w.profile.name : w.profile.kind === 'guest' ? 'Guest' : 'Household');
+
 export function createHub({ db, weather, publicDir, allowedHosts = [] }) {
   publicDir = resolve(publicDir);
 
@@ -94,6 +98,11 @@ export function createHub({ db, weather, publicDir, allowedHosts = [] }) {
     const session = getSession(db, token);
     const route = `${req.method} ${path}`;
     const signIn = (member) => ({ 'set-cookie': sessionCookie(req, createSession(db, member), SESSION_MS / 1000) });
+    // A pause is worth a line in the log; single wrong tries are not.
+    const failed = (result) => {
+      if (result.justLocked) audit(db, 'Someone', `Wrong PIN ${MAX_TRIES} times. Every keypad paused for ${result.retryAfter} s`);
+      return pinFailure(res, result);
+    };
 
     if (route === 'GET /api/me') {
       if (!session) return send(res, 200, { signedIn: false });
@@ -105,11 +114,13 @@ export function createHub({ db, weather, publicDir, allowedHosts = [] }) {
     // Any admin's or adult's PIN signs a screen in. Children and guests switch on a screen already signed in.
     if (route === 'POST /api/session') {
       const result = await checkPin(db, (await readJson(req)).pin, membersWithPin(db));
-      if (!result.ok) return pinFailure(res, result);
+      if (!result.ok) return failed(result);
+      audit(db, result.member.name, 'Signed in a screen');
       return send(res, 200, { mustChangePin: setupPending(db) }, signIn(result.member));
     }
 
     if (route === 'DELETE /api/session') {
+      if (session) audit(db, actorOf(whoIs(db, session)), 'Signed out a screen');
       deleteSession(db, token);
       return send(res, 204, '', { 'set-cookie': sessionCookie(req, '', 0) });
     }
@@ -123,9 +134,11 @@ export function createHub({ db, weather, publicDir, allowedHosts = [] }) {
       const member = getMember(db, memberId);
       if (!member || !HAS_PIN(member.role) || !member.pin_hash) return send(res, 422, { error: 'no_pin' });
       const result = await checkPin(db, current, [member]);
-      if (!result.ok) return pinFailure(res, result);
+      if (!result.ok) return failed(result);
+      const wasSetup = member.pin_is_default === 1;
       const problem = await setPin(db, member.id, next, { replace: true });
       if (problem) return send(res, 422, { error: problem });
+      audit(db, member.name, wasSetup ? 'Changed the setup PIN 8888' : 'Changed their PIN');
       forgetMember(db, member.id, token);
       return send(res, 200, { mustChangePin: setupPending(db) });
     }
@@ -149,7 +162,7 @@ export function createHub({ db, weather, publicDir, allowedHosts = [] }) {
       if (HAS_PIN(member.role)) {
         if (!member.pin_hash) return send(res, 422, { error: 'no_pin' });
         const result = await checkPin(db, pin, [member]);
-        if (!result.ok) return pinFailure(res, result);
+        if (!result.ok) return failed(result);
       }
       setProfile(db, session, { memberId: member.id });
       return send(res, 200, { profile: whoIs(db, getSession(db, token)).profile });
@@ -158,14 +171,18 @@ export function createHub({ db, weather, publicDir, allowedHosts = [] }) {
     // Settings need an admin's PIN on top of whoever is using the screen, and close with the profile.
     if (route === 'POST /api/admin') {
       const result = await checkPin(db, (await readJson(req)).pin, membersWithPin(db, ['admin']));
-      if (!result.ok) return pinFailure(res, result);
+      if (!result.ok) return failed(result);
       unlockAdmin(db, session, result.member);
+      audit(db, result.member.name, 'Opened admin settings');
       return send(res, 200, { admin: true });
     }
 
     if (route === 'GET /api/weather') return send(res, 200, weather.get());
 
     if (!who.admin) return send(res, 403, { error: 'admin_required' });
+    const by = who.admin.name;
+
+    if (route === 'GET /api/audit') return send(res, 200, auditPage(db, Number(query.get('before'))));
 
     if (route === 'GET /api/weather/places') {
       const q = (query.get('q') ?? '').trim();
@@ -180,36 +197,49 @@ export function createHub({ db, weather, publicDir, allowedHosts = [] }) {
     if (route === 'PUT /api/weather') {
       const problem = await weather.set(await readJson(req));
       if (problem) return send(res, 422, { error: problem });
+      audit(db, by, 'Changed the weather settings');
       return send(res, 200, weather.get());
     }
 
     if (route === 'POST /api/members') {
       const { error, member } = addMember(db, await readJson(req));
-      return error ? send(res, 422, { error }) : send(res, 201, { member, members: listMembers(db) });
+      if (error) return send(res, 422, { error });
+      audit(db, by, `Added ${member.name} as ${ROLE_WORD[member.role]}`);
+      return send(res, 201, { member, members: listMembers(db) });
     }
 
     const m = path.match(/^\/api\/members\/(\d{1,9})(\/pin)?$/);
     if (m) {
       const id = Number(m[1]);
-      if (!getMember(db, id)) return send(res, 404, { error: 'not_found' });
-      let error;
+      const before = getMember(db, id);
+      if (!before) return send(res, 404, { error: 'not_found' });
+      let error, line;
       if (!m[2] && req.method === 'PATCH') {
         const body = await readJson(req);
         const result = updateMember(db, id, { name: body.name, role: body.role });
         error = result.error;
         if (result.pinDropped) forgetMember(db, id);
+        if (!error) {
+          const after = result.member;
+          line = [after.name !== before.name && `Renamed ${before.name} to ${after.name}`,
+            after.role !== before.role && `Made ${after.name} ${ROLE_WORD[after.role]}`].filter(Boolean).join('. ');
+        }
       } else if (!m[2] && req.method === 'DELETE') {
         error = removeMember(db, id, who.admin.id).error;
+        line = `Removed ${before.name}`;
       } else if (m[2] && req.method === 'PUT') {
         // The member types their own new PIN on this screen; only allowed while they have none.
         error = await setPin(db, id, (await readJson(req)).next);
+        line = `Set ${before.name}’s PIN`;
       } else if (m[2] && req.method === 'DELETE') {
         error = clearPin(db, id);
         if (!error) forgetMember(db, id, token);
+        line = `Cleared ${before.name}’s PIN`;
       } else {
         return send(res, 405, { error: 'method_not_allowed' });
       }
       if (error) return send(res, error === 'not_found' ? 404 : 422, { error });
+      if (line) audit(db, by, line);
       return send(res, 200, { members: listMembers(db) });
     }
 
