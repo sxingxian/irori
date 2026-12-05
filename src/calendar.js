@@ -4,7 +4,7 @@
 const HOUSEHOLD = 1;
 const MAX_EVENTS = 5000; // per calendar
 const MAX_SPAN_DAYS = 62; // a month view with the weeks around it
-// Children change only their own calendar (decided per the mockup's child rules; flip if the household wants more).
+// Children change only their own calendar (decided by the household owner, 5 Dec 2026).
 const CHILD_EDITS_HOUSEHOLD = false;
 
 const DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
