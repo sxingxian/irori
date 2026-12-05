@@ -1,0 +1,57 @@
+// Outlook, Hotmail and Microsoft 365 calendars, signed in with the home's own Microsoft app key:
+// an app registration the household makes in its own (free) Microsoft Entra directory, open to
+// personal and work accounts, with public client flows allowed. No client secret is needed.
+import { createDeviceSignIn, homeClock } from './oauthdevice.js';
+
+const GRAPH = 'https://graph.microsoft.com/v1.0';
+const LOGIN = 'https://login.microsoftonline.com/common/oauth2/v2.0';
+const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export const microsoftProvider = {
+  name: 'microsoft',
+  label: 'Microsoft account',
+  appKey: 'microsoft_app',
+  deviceUrl: `${LOGIN}/devicecode`,
+  tokenUrl: `${LOGIN}/token`,
+  revokeUrl: null,
+  verificationUrl: 'https://microsoft.com/devicelogin',
+  apiOrigin: 'https://graph.microsoft.com',
+  scopes: 'openid email offline_access https://graph.microsoft.com/Calendars.Read',
+  refreshScopes: true,
+  checkApp({ clientId }) {
+    if (typeof clientId !== 'string' || !GUID.test(clientId.trim())) return { error: 'bad_client_id' };
+    return { value: { clientId: clientId.trim().toLowerCase() } };
+  },
+  async calendars(get) {
+    const list = await get(`${GRAPH}/me/calendars?$select=id,name,isDefaultCalendar&$top=100`);
+    return (list.value ?? []).map((c) => ({ remoteId: String(c.id), name: String(c.name || 'Calendar').slice(0, 40), primary: !!c.isDefaultCalendar }));
+  },
+  // calendarView expands repeats. Times come back in UTC because we ask for it.
+  async events(get, remoteId, { from, to }, tz) {
+    const out = [];
+    const q = new URLSearchParams({ startDateTime: `${from}T00:00:00Z`, endDateTime: `${to}T23:59:59Z`, $select: 'subject,location,start,isAllDay,isCancelled', $top: '500' });
+    let url = `${GRAPH}/me/calendars/${encodeURIComponent(remoteId)}/calendarView?${q}`;
+    for (let i = 0; i < 10 && url; i++) {
+      const data = await get(url, { prefer: 'outlook.timezone="UTC"' });
+      for (const e of data.value ?? []) {
+        if (e.isCancelled || !e.start?.dateTime) continue;
+        const at = microsoftStart(e, tz);
+        if (at) out.push({ ...at, name: e.subject, place: e.location?.displayName });
+      }
+      url = data['@odata.nextLink'] ?? null;
+      if (out.length >= 5000) break;
+    }
+    return out;
+  },
+};
+
+export const createMicrosoft = (vault, opts) => createDeviceSignIn(vault, microsoftProvider, opts);
+
+// All-day events keep their date; timed ones are UTC ("2026-12-10T02:00:00.0000000") moved to the home's clock.
+export function microsoftStart(e, homeTz) {
+  const m = /^(\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d)/.exec(e.start.dateTime);
+  if (!m) return null;
+  if (e.isAllDay) return { day: m[1], time: null };
+  const ms = Date.parse(`${m[1]}T${m[2]}Z`);
+  return Number.isNaN(ms) ? null : homeClock(ms, homeTz);
+}
