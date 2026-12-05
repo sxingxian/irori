@@ -3,11 +3,12 @@ import { readFile } from 'node:fs/promises';
 import { isIP } from 'node:net';
 import { extname, join, resolve, sep } from 'node:path';
 import {
-  checkPin, createSession, MAX_TRIES, listScreens, makeKiosk, screenLabel, signOutScreen, deleteSession, forgetMember, getSession, setProfile, setupPending, touch, unlockAdmin, whoIs, SESSION_MS,
+  checkPin, createSession, MAX_TRIES, unlockSelf, listScreens, makeKiosk, screenLabel, signOutScreen, deleteSession, forgetMember, getSession, setProfile, setupPending, touch, unlockAdmin, whoIs, SESSION_MS,
 } from './auth.js';
 import { audit, auditPage } from './audit.js';
 import { getSetting, setSetting } from './db.js';
 import { addEvent, listEvents, removeEvent, setShared, updateEvent } from './calendar.js';
+import { createLinks } from './links.js';
 import { createPasskeys, listPasskeys, relyingParty, removePasskey } from './passkeys.js';
 import { addMember, clearPin, getMember, listMembers, membersWithPin, removeMember, setPin, updateMember, HAS_PIN } from './members.js';
 
@@ -107,7 +108,7 @@ export function homeNameProblem(name) {
 const ROLE_WORD = { admin: 'an Admin', adult: 'an Adult', child: 'a Child' };
 const actorOf = (w) => w.admin?.name ?? (w.profile.kind === 'member' ? w.profile.name : w.profile.kind === 'guest' ? 'Guest' : 'Household');
 
-export function createHub({ db, weather, vault, publicDir, allowedHosts = [] }) {
+export function createHub({ db, weather, vault, links = createLinks(db, vault), publicDir, allowedHosts = [] }) {
   publicDir = resolve(publicDir);
   const passkeys = createPasskeys(db);
   const homeName = () => getSetting(db, 'home_name') ?? 'irori';
@@ -126,11 +127,11 @@ export function createHub({ db, weather, vault, publicDir, allowedHosts = [] }) 
 
     if (route === 'GET /api/me') {
       if (!session) return send(res, 200, { signedIn: false, passkeysHere: !!relyingParty(req), homeName: homeName() });
-      const { profile, admin } = whoIs(db, session);
+      const { profile, admin, self } = whoIs(db, session);
       const setup = setupPending(db) ? db.prepare('SELECT id FROM members WHERE pin_is_default = 1 ORDER BY id LIMIT 1').get().id : null;
       const mine = profile.kind === 'member' && HAS_PIN(profile.role) ? listPasskeys(db, profile.id) : null;
       return send(res, 200, {
-        signedIn: true, mustChangePin: setup !== null, setupMemberId: setup, profile, admin: !!admin, members: listMembers(db),
+        signedIn: true, mustChangePin: setup !== null, setupMemberId: setup, profile, admin: !!admin, self: !!self, members: listMembers(db),
         passkeysHere: !!relyingParty(req), myPasskeys: mine, outside: fromOutside(req), homeName: homeName(),
       });
     }
@@ -215,7 +216,7 @@ export function createHub({ db, weather, vault, publicDir, allowedHosts = [] }) 
       const rp = relyingParty(req);
       if (!rp) return send(res, 422, { error: 'passkeys_unavailable' });
       const { credential, purpose } = await readJson(req);
-      if (purpose !== 'profile' && purpose !== 'admin') return send(res, 422, { error: 'bad_purpose' });
+      if (!['profile', 'admin', 'self'].includes(purpose)) return send(res, 422, { error: 'bad_purpose' });
       const { member, error } = passkeys.finishLogin(rp, credential);
       if (error) return send(res, 401, { error });
       if (purpose === 'admin') {
@@ -223,6 +224,12 @@ export function createHub({ db, weather, vault, publicDir, allowedHosts = [] }) 
         unlockAdmin(db, session, member);
         audit(db, member.name, 'Opened admin settings with a passkey');
         return send(res, 200, { admin: true });
+      }
+      if (purpose === 'self') {
+        if (who.profile.kind !== 'member' || who.profile.id !== member.id) return send(res, 403, { error: 'not_yours' });
+        unlockSelf(db, session, member);
+        audit(db, member.name, 'Opened their own accounts with a passkey');
+        return send(res, 200, { self: true });
       }
       setProfile(db, session, { memberId: member.id });
       return send(res, 200, { profile: whoIs(db, getSession(db, token)).profile });
@@ -266,6 +273,50 @@ export function createHub({ db, weather, vault, publicDir, allowedHosts = [] }) 
     }
 
     if (route === 'GET /api/weather') return send(res, 200, weather.get());
+
+    // Own-accounts mode: an adult opens their own linked calendars with their own PIN, without being an admin.
+    if (route === 'POST /api/self') {
+      const me = who.profile.kind === 'member' && HAS_PIN(who.profile.role) ? getMember(db, who.profile.id) : null;
+      if (!me?.pin_hash) return send(res, 403, { error: 'not_yours' });
+      const result = await checkPin(db, (await readJson(req)).pin, [me]);
+      if (!result.ok) return failed(result);
+      unlockSelf(db, session, me);
+      audit(db, me.name, 'Opened their own accounts');
+      return send(res, 200, { self: true });
+    }
+
+    if (route === 'DELETE /api/self') {
+      db.prepare('UPDATE sessions SET self_id = NULL WHERE token_hash = ?').run(session.token_hash);
+      return send(res, 200, { self: false });
+    }
+
+    // Linked calendars: the household's are an admin's to manage; a member's are theirs, or an admin's.
+    if (path === '/api/links' || path.startsWith('/api/links/')) {
+      const raw = req.method === 'GET' ? query.get('owner') : null;
+      const body = req.method === 'GET' ? {} : await readJson(req);
+      const ownerIn = raw ?? body.owner;
+      const owner = ownerIn === 'home' ? 'home' : getMember(db, Number(ownerIn))?.id;
+      if (owner === undefined) return send(res, 404, { error: 'not_found' });
+      if (!(who.admin || (owner !== 'home' && who.self?.id === owner))) return send(res, 403, { error: owner === 'home' ? 'admin_required' : 'not_yours' });
+      const ownerName = owner === 'home' ? 'the household' : getMember(db, owner).name;
+      const by = who.admin?.name ?? who.self.name;
+      const LINK_STATUS = { not_found: 404, vault_locked: 503 };
+      const linkReply = (r, ok = 200) => (r.error ? send(res, LINK_STATUS[r.error] ?? 422, { error: r.error }) : send(res, ok, { ...r, links: links.list(owner) }));
+      if (route === 'GET /api/links') return send(res, 200, { links: links.list(owner) });
+      if (route === 'POST /api/links') {
+        const r = await links.add({ owner, name: body.name, url: body.url });
+        if (!r.error) audit(db, by, `Linked the calendar ${r.link.name} for ${ownerName}`);
+        return linkReply(r, 201);
+      }
+      const one = path.match(/^\/api\/links\/(\d{1,9})(\/sync)?$/);
+      if (one && !one[2] && req.method === 'DELETE') {
+        const r = links.remove(owner, Number(one[1]));
+        if (!r.error) audit(db, by, `Removed the linked calendar ${r.link.name} from ${ownerName}`);
+        return linkReply(r);
+      }
+      if (one && one[2] && req.method === 'POST') return linkReply(await links.sync(owner, Number(one[1])));
+      return send(res, 404, { error: 'not_found' });
+    }
 
     // The calendar follows whoever is using the screen; the hub decides what they see and change.
     const CAL_STATUS = { not_found: 404, read_only: 403, not_yours: 403 };

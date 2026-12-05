@@ -79,7 +79,13 @@
    <section class="gl lockwall" id="setLock" aria-labelledby="lockT">
     <h2 id="lockT">Settings are for admins</h2>
     <p class="meta" id="lockNote">Confirm it’s you with an admin’s PIN or passkey. Settings close again when the screen goes back to Household.</p>
-    <div class="acts"><button class="pill solid" id="setUnlock" type="button">Continue as admin</button></div>
+    <div class="acts"><button class="pill solid" id="setUnlock" type="button">Continue as admin</button><button class="pill" id="selfUnlock" type="button" hidden>Just my accounts</button></div>
+   </section>
+
+   <section class="gl pad" id="setSelf" aria-labelledby="selfT" hidden>
+    <div class="mhead"><h2 id="selfT">Your accounts</h2><button class="pill" type="button" id="selfDone">Done</button></div>
+    <h3>Calendars</h3>
+    <div id="selfLinks"></div>
    </section>
 
    <div id="setOpen" hidden>
@@ -102,8 +108,10 @@
      </div>
     </section>
 
-    <section class="gl pad st" data-panel="ints" aria-labelledby="wxT">
-     <h2 id="wxT">Weather</h2>
+    <section class="gl pad st" data-panel="ints" aria-label="Integrations">
+     <h2>Calendars</h2>
+     <div id="adminLinks"></div>
+     <h2 class="h2gap" id="wxT">Weather</h2>
      <p class="meta">From Open-Meteo: free, no account. Only your town's rough location, to about 1 km, leaves the hub.</p>
      <div id="wxPlace"></div>
      <form class="find" id="wxFind">
@@ -236,6 +244,27 @@
   <div class="acts">
    <button class="pill solid" type="submit" id="evSave">Add</button>
    <button class="pill" type="button" id="evCancel">Cancel</button>
+  </div>
+ </form>
+</div>
+
+<div class="ov" id="linkSheet" role="dialog" aria-modal="true" aria-labelledby="linkT" hidden>
+ <form class="sheet gl wide" id="linkForm" tabindex="-1">
+  <h2 id="linkT">Add an ICS link</h2>
+  <p class="meta">Read-only. The hub checks it every 5 minutes and keeps the link encrypted. Anyone with the link can read that calendar, so treat it like a password.</p>
+  <label class="lbl" for="linkName">Name</label>
+  <input class="f" id="linkName" maxlength="40" autocomplete="off" placeholder="School" required>
+  <label class="lbl" for="linkUrl">Link</label>
+  <input class="f" id="linkUrl" type="url" inputmode="url" maxlength="2000" autocomplete="off" spellcheck="false" placeholder="https://… or webcal://…" required>
+  <details class="how">
+   <summary>Where to find the link</summary>
+   <p><b>Google Calendar</b> (on a computer): Settings, pick the calendar, Integrate calendar, Secret address in iCal format.</p>
+   <p><b>Outlook</b>: Settings, Calendar, Shared calendars, Publish a calendar, then copy the ICS link.</p>
+   <p><b>iCloud</b>: in the Calendar app, share the calendar as a Public Calendar and copy the link.</p>
+  </details>
+  <div class="acts">
+   <button class="pill solid" type="submit" id="linkSave">Add</button>
+   <button class="pill" type="button" id="linkCancel">Cancel</button>
   </div>
  </form>
 </div>

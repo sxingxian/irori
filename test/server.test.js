@@ -245,6 +245,29 @@ test('the calendar follows the profile on the screen', async () => {
   assert.equal((await call('DELETE', `/api/events/${added.event.id}`, {}, cookie)).status, 200);
 });
 
+test('linked calendars: the household’s need an admin, your own need your own PIN', async () => {
+  const cookie = adminCookie;
+  await call('POST', '/api/profile', { to: 'household' }, cookie);
+  await call('POST', '/api/admin', { pin: '4719' }, cookie);
+  const sam = (await get('/api/me', cookie)).members.find((m) => m.name === 'Samantha');
+  await call('PUT', `/api/members/${sam.id}/pin`, { next: '5820' }, cookie);
+  assert.deepEqual((await get('/api/links?owner=home', cookie)).links, []);
+  assert.equal((await call('POST', '/api/links', { owner: 'home', name: 'School', url: 'http://example.com/a.ics' }, cookie)).error, 'link_refused');
+  assert.equal((await call('POST', '/api/links', { owner: 'home', name: 'School', url: 'https://192.168.1.1/a.ics' }, cookie)).error, 'link_refused');
+  assert.equal((await get('/api/links?owner=999', cookie)).status, 404);
+
+  await call('POST', '/api/profile', { to: sam.id, pin: '5820' }, cookie);
+  assert.equal((await get('/api/links?owner=home', cookie)).error, 'admin_required');
+  assert.equal((await get(`/api/links?owner=${sam.id}`, cookie)).error, 'not_yours', 'being on the screen is not enough');
+  assert.equal((await call('POST', '/api/self', { pin: '4719' }, cookie)).error, 'wrong_pin', 'only their own PIN');
+  assert.equal((await call('POST', '/api/self', { pin: '5820' }, cookie)).self, true);
+  assert.equal((await get('/api/me', cookie)).self, true);
+  assert.deepEqual((await get(`/api/links?owner=${sam.id}`, cookie)).links, []);
+  assert.equal((await get('/api/links?owner=home', cookie)).error, 'admin_required');
+  await call('POST', '/api/profile', { to: 'household' }, cookie);
+  assert.equal((await get('/api/me', cookie)).self, false, 'switching away ends it');
+});
+
 test('changing your own PIN needs the current one and signs out its other screens', async () => {
   const [admin] = (await get('/api/me', adminCookie)).members;
   const other = cookieOf(await json('POST', '/api/session', { pin: '4719' }));

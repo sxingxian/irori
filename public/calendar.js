@@ -94,6 +94,10 @@ function body(list) {
 }
 
 function whose(c) {
+  if (c.linked) {
+    const from = c.mine ? (c.shared ? 'Yours, linked · shared with the household' : 'Yours, linked · only you see it') : c.owner === 'Household' ? 'Linked for everyone · read-only' : `${c.owner}’s, linked · read-only`;
+    return c.error ? `${from} · last sync failed` : from;
+  }
   if (c.household) return profile.kind === 'member' && profile.role === 'child' ? 'Everyone at home · you can look' : 'Everyone at home can add events';
   if (c.mine) return c.shared ? 'Yours · shared with the household' : 'Yours · only you see it';
   return 'Shared with the household · read-only';
@@ -107,10 +111,10 @@ function render() {
   $('#calTitle').textContent = title();
   $('#calBody').innerHTML = body(shown(events));
   $('#accH').textContent = profile.kind === 'member' ? `Showing for ${profile.name}` : 'Showing on the household screen';
-  const mine = calendars.find((c) => c.mine);
+  const mine = calendars.filter((c) => c.mine);
   $('#accts').innerHTML = calendars.map((c) => `<div class="r"><div class="txt"><span class="src ${tint(c)}"><i></i></span> ${esc(c.name)}<small>${whose(c)}</small></div>`
     + `<button class="switch" type="button" role="switch" aria-checked="${!hidden.has(c.id)}" aria-label="Show ${esc(c.name)}" data-show="${c.id}"></button></div>`).join('')
-    + (mine ? `<div class="r"><div class="txt">Share my calendar<small>The household sees your events, but can’t change them.</small></div><button class="switch" type="button" role="switch" aria-checked="${mine.shared}" aria-label="Share my calendar with the household" data-share="${mine.id}"></button></div>` : '');
+    + (mine.length ? `<h3>Share with the household</h3>` + mine.map((c) => `<div class="r"><div class="txt">${c.linked ? esc(c.name) : 'My calendar'}<small>${c.shared ? 'The household sees these events, but can’t change them.' : 'Only you see it.'}</small></div><button class="switch" type="button" role="switch" aria-checked="${c.shared}" aria-label="Share ${c.linked ? esc(c.name) : 'my calendar'} with the household" data-share="${c.id}"></button></div>`).join('') : '');
 }
 
 /* ---------- Next up on Now: what's left today, then the month ahead, three at a time */
@@ -217,7 +221,7 @@ async function onAccts(e) {
   if (r.status !== 200) return toast(MSG[r.error] ?? 'That did not work. Try again.');
   calendars = r.calendars;
   render();
-  toast(on ? 'Your calendar is shared with the household' : 'Your calendar is private again');
+  toast(on ? 'Shared with the household' : 'Private again');
 }
 
 export function startCalendar() {

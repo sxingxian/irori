@@ -7,6 +7,7 @@ import { createHub } from './server.js';
 import { createWeather } from './weather.js';
 import { pruneAudit } from './audit.js';
 import { createVault, loadHomeKey } from './vault.js';
+import { createLinks, SYNC_MS } from './links.js';
 
 const dataDir = process.env.IRORI_DATA ?? './data';
 const port = Number(process.env.IRORI_PORT ?? 8080);
@@ -27,7 +28,11 @@ if (vault.locked) console.error(`irori: saved keys exist but ${keyFile} is missi
 
 const weather = createWeather(db);
 weather.start();
-const server = createHub({ db, weather, vault, publicDir: fileURLToPath(new URL('../public', import.meta.url)), allowedHosts });
+// Linked calendars refresh every 5 minutes, one at a time; the first pass waits for the hub to settle.
+const links = createLinks(db, vault);
+setTimeout(() => links.syncAll(), 10_000).unref();
+setInterval(() => links.syncAll(), SYNC_MS).unref();
+const server = createHub({ db, weather, vault, links, publicDir: fileURLToPath(new URL('../public', import.meta.url)), allowedHosts });
 server.listen(port, bind, () => console.log(`irori hub on http://${bind}:${port}`));
 
 for (const signal of ['SIGINT', 'SIGTERM']) {

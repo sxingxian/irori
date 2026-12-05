@@ -41,14 +41,16 @@ export function calendarsFor(db, profile) {
   if (profile.kind === 'guest') return [];
   db.prepare("INSERT INTO calendars (owner_id) SELECT id FROM members m WHERE NOT EXISTS (SELECT 1 FROM calendars c WHERE c.owner_id = m.id AND c.kind = 'hub')").run();
   const me = profile.kind === 'member' ? profile : null;
-  return db.prepare(`SELECT c.id, c.owner_id, c.shared, m.name FROM calendars c LEFT JOIN members m ON m.id = c.owner_id
-                     ORDER BY c.owner_id IS NOT NULL, m.created_at, m.id`).all()
-    .filter((c) => c.id === HOUSEHOLD || (me && c.owner_id === me.id) || c.shared)
+  return db.prepare(`SELECT c.id, c.owner_id, c.kind, c.name AS label, c.shared, c.synced_at, c.sync_error, m.name FROM calendars c LEFT JOIN members m ON m.id = c.owner_id
+                     ORDER BY c.owner_id IS NOT NULL, m.created_at, m.id, c.kind <> 'hub', c.id`).all()
+    .filter((c) => c.owner_id === null || (me && c.owner_id === me.id) || c.shared)
     .map((c) => {
-      const household = c.id === HOUSEHOLD, mine = !!me && c.owner_id === me.id;
+      const household = c.id === HOUSEHOLD, mine = !!me && c.owner_id === me.id, linked = c.kind !== 'hub';
       return {
-        id: c.id, name: household ? 'Household' : c.name, household, mine, shared: !!c.shared,
-        canWrite: household ? !me || me.role !== 'child' || CHILD_EDITS_HOUSEHOLD : mine,
+        id: c.id, name: household ? 'Household' : linked ? c.label : c.name, household, mine, shared: !!c.shared, linked,
+        ...(linked ? { owner: c.owner_id === null ? 'Household' : c.name, syncedAt: c.synced_at, error: c.sync_error } : {}),
+        // Linked calendars are read-only; events come from their own service.
+        canWrite: linked ? false : household ? !me || me.role !== 'child' || CHILD_EDITS_HOUSEHOLD : mine,
       };
     });
 }
