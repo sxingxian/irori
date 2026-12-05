@@ -135,8 +135,27 @@ function renderSettings() {
   for (const b of document.querySelectorAll('#stabs [data-st]')) b.setAttribute('aria-pressed', b.dataset.st === stab);
   for (const p of document.querySelectorAll('#setOpen [data-panel]')) p.hidden = p.dataset.panel !== stab;
   renderMembers();
-  if (stab === 'security') loadAudit();
+  if (stab === 'security') { loadAudit(); loadScreens(); }
 }
+
+/* ---------- Settings, Security: signed-in screens and the kiosk */
+
+const seenFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+function seen(t) {
+  const min = Math.round((Date.now() - t) / 60_000);
+  return min < 2 ? 'active now' : min < 60 ? `${min} min ago` : seenFmt.format(t);
+}
+
+function drawScreens(r) {
+  if (r.status !== 200) return;
+  $('#screenList').innerHTML = r.screens.map((x) => {
+    const here = x.id === r.current;
+    const how = x.kind === 'kiosk' ? 'Paired as the kiosk' : x.how === 'passkey' ? `Passkey · ${x.signedBy}` : `PIN · ${x.signedBy}`;
+    return `<div class="r"><div class="txt">${esc(x.label)}${here ? ' · this screen' : ''}<small>${esc(how)} · ${esc(seen(x.lastSeen))}</small></div>${here ? '' : `<button class="pill" type="button" data-so="${x.id}">Sign out</button>`}</div>`;
+  }).join('');
+  $('#kioskSw').setAttribute('aria-checked', r.screens.some((x) => x.id === r.current && x.kind === 'kiosk'));
+}
+const loadScreens = async () => drawScreens(await adminCall('GET', '/api/screens'));
 
 /* ---------- Settings, Security: the audit log, eight entries a page */
 
@@ -312,6 +331,21 @@ export function startPeople(first, changed) {
     else if (pg === 'newer' && pages.length > 1) pages.pop();
     else return;
     loadAudit();
+  });
+  $('#screenList').addEventListener('click', async (e) => {
+    const id = e.target.closest('[data-so]')?.dataset.so;
+    if (!id) return;
+    const r = await adminCall('DELETE', `/api/screens/${id}`);
+    drawScreens(r);
+    loadAudit();
+    if (r.status === 200) toast('Signed out. That screen will ask for a PIN or passkey.');
+  });
+  $('#kioskSw').addEventListener('click', async () => {
+    const on = $('#kioskSw').getAttribute('aria-checked') !== 'true';
+    const r = await adminCall('PUT', '/api/screens/kiosk', { on });
+    drawScreens(r);
+    loadAudit();
+    if (r.status === 200) toast(on ? 'This screen is now the kiosk.' : 'This screen is an ordinary screen again.');
   });
   $('#addMember').addEventListener('click', openAdd);
   $('#addCancel').addEventListener('click', closeAdd);

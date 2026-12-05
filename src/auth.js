@@ -93,11 +93,30 @@ export const setupPending = (db) => !!db.prepare('SELECT 1 FROM members WHERE pi
 const tokenHash = (token) => createHash('sha256').update(token).digest('base64');
 
 // The screen starts as the person who signed it in, then falls back to Household like any switch.
-export function createSession(db, member, now = Date.now()) {
+export function createSession(db, member, { label = 'A screen', how = 'pin' } = {}, now = Date.now()) {
   const token = randomBytes(32).toString('base64url');
-  db.prepare('INSERT INTO sessions (token_hash, expires_at, signed_by, member_id, until) VALUES (?, ?, ?, ?, ?)')
-    .run(tokenHash(token), now + SESSION_MS, member.id, member.id, now + PROFILE_MS);
+  db.prepare('INSERT INTO sessions (token_hash, expires_at, signed_by, member_id, until, label, how, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(tokenHash(token), now + SESSION_MS, member.id, member.id, now + PROFILE_MS, label, how, now);
   return token;
+}
+
+// A short, readable name for a screen from its browser's user agent, e.g. "Safari on iPhone".
+// Only for the signed-in list; never trusted for anything.
+export function screenLabel(ua = '') {
+  const device = /iPad/.test(ua) ? 'iPad' : /iPhone/.test(ua) ? 'iPhone' : /Android/.test(ua) ? 'Android'
+    : /CrOS/.test(ua) ? 'Chromebook' : /Mac OS X/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : 'a screen';
+  const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrom(e|ium)\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : '';
+  return browser ? `${browser} on ${device}` : device === 'a screen' ? 'A screen' : device;
+}
+
+export const listScreens = (db) => db.prepare(`SELECT s.rowid AS id, s.kind, s.label, s.how, s.last_seen AS lastSeen, m.name AS signedBy
+  FROM sessions s JOIN members m ON m.id = s.signed_by ORDER BY s.kind = 'kiosk' DESC, s.last_seen DESC`).all();
+
+export const signOutScreen = (db, id) => db.prepare('DELETE FROM sessions WHERE rowid = ?').run(id).changes > 0;
+
+export function makeKiosk(db, session, on) {
+  db.prepare("UPDATE sessions SET kind = ?, label = CASE WHEN ? THEN 'Kiosk' WHEN label = 'Kiosk' THEN 'A screen' ELSE label END WHERE token_hash = ?")
+    .run(on ? 'kiosk' : 'screen', on ? 1 : 0, session.token_hash);
 }
 
 // Sliding expiry: a screen in daily use stays signed in, one left unused for 30 days does not.
@@ -106,9 +125,10 @@ export function getSession(db, token, now = Date.now()) {
   db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now);
   const row = db.prepare('SELECT * FROM sessions WHERE token_hash = ?').get(tokenHash(token));
   if (!row) return null;
-  if (row.expires_at - now < SESSION_MS - 24 * 3600_000) {
-    db.prepare('UPDATE sessions SET expires_at = ? WHERE token_hash = ?').run(now + SESSION_MS, row.token_hash);
-  }
+  // Slides at most once a day; the caller sends the cookie again then, or the browser would drop it at 30 days.
+  row.slid = row.expires_at - now < SESSION_MS - 24 * 3600_000;
+  if (row.slid) db.prepare('UPDATE sessions SET expires_at = ? WHERE token_hash = ?').run(now + SESSION_MS, row.token_hash);
+  if (now - row.last_seen > 60_000) db.prepare('UPDATE sessions SET last_seen = ? WHERE token_hash = ?').run(now, row.token_hash);
   return row;
 }
 
@@ -149,7 +169,7 @@ export function deleteSession(db, token) {
 // and any screen showing that person goes back to Household.
 export function forgetMember(db, memberId, keepToken) {
   const keep = keepToken ? tokenHash(keepToken) : '';
-  db.prepare('DELETE FROM sessions WHERE signed_by = ? AND token_hash <> ?').run(memberId, keep);
+  db.prepare("DELETE FROM sessions WHERE signed_by = ? AND token_hash <> ? AND kind <> 'kiosk'").run(memberId, keep);
   db.prepare('UPDATE sessions SET member_id = NULL, until = 0 WHERE member_id = ? AND token_hash <> ?').run(memberId, keep);
   db.prepare('UPDATE sessions SET admin_id = NULL WHERE admin_id = ? AND token_hash <> ?').run(memberId, keep);
 }

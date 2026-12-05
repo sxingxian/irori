@@ -48,6 +48,12 @@ const MIGRATIONS = [
    ) STRICT;
    CREATE INDEX passkeys_member ON passkeys(member_id);
    ALTER TABLE members ADD COLUMN handle TEXT;`,
+  // Signed-in screens, so an admin can see and sign out each one. A kiosk is a screen an admin
+  // paired on purpose: it stays signed in when the PIN that signed it in changes.
+  `ALTER TABLE sessions ADD COLUMN kind TEXT NOT NULL DEFAULT 'screen' CHECK (kind IN ('screen', 'kiosk'));
+   ALTER TABLE sessions ADD COLUMN label TEXT NOT NULL DEFAULT 'A screen';
+   ALTER TABLE sessions ADD COLUMN how TEXT NOT NULL DEFAULT 'pin';
+   ALTER TABLE sessions ADD COLUMN last_seen INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 export function openDb(file) {

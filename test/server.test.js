@@ -181,6 +181,24 @@ test('the audit log records what people did, and only admins can read it', async
   assert.equal(page.entries[0].what, 'Opened admin settings');
 });
 
+test('admins see every signed-in screen, sign one out, and pair the kiosk', async () => {
+  const cookie = adminCookie;
+  await call('POST', '/api/admin', { pin: '4719' }, cookie);
+  const extra = cookieOf(await json('POST', '/api/session', { pin: '4719' }, { 'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Version/18.0 Safari/604.1' }));
+  let list = await get('/api/screens', cookie);
+  const phone = list.screens.find((x) => x.label === 'Safari on iPhone');
+  assert.ok(phone && list.current && phone.id !== list.current);
+  assert.equal((await call('DELETE', `/api/screens/${phone.id}`, {}, cookie)).status, 200);
+  assert.equal((await get('/api/me', extra)).signedIn, false);
+  list = await call('PUT', '/api/screens/kiosk', { on: true }, cookie);
+  assert.equal(list.screens[0].kind, 'kiosk');
+  assert.equal(list.screens[0].id, list.current);
+  assert.equal((await call('PUT', '/api/screens/kiosk', { on: 'yes' }, cookie)).status, 422);
+  await call('PUT', '/api/screens/kiosk', { on: false }, cookie);
+  await call('POST', '/api/profile', { to: 'household' }, cookie);
+  assert.equal((await get('/api/screens', cookie)).error, 'admin_required');
+});
+
 test('changing your own PIN needs the current one and signs out its other screens', async () => {
   const [admin] = (await get('/api/me', adminCookie)).members;
   const other = cookieOf(await json('POST', '/api/session', { pin: '4719' }));
