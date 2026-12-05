@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb } from './db.js';
-import { ensurePin } from './auth.js';
+import { ensureSetup } from './auth.js';
 import { createHub } from './server.js';
 import { createWeather } from './weather.js';
 
@@ -14,7 +14,7 @@ const allowedHosts = (process.env.IRORI_HOSTS ?? '').split(',').map((h) => h.tri
 
 mkdirSync(dataDir, { recursive: true, mode: 0o700 });
 const db = openDb(join(dataDir, 'irori.db'));
-await ensurePin(db);
+await ensureSetup(db);
 
 const weather = createWeather(db);
 weather.start();

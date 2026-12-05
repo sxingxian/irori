@@ -134,3 +134,30 @@ main{padding:28px clamp(18px,3vw,44px) 140px;max-width:1360px;width:100%}
 #wxPlace .r{margin-top:14px}
 #wxFound{display:grid;gap:4px;margin-top:8px}#wxFound .r{margin-top:0}
 .r.pick{width:100%;text-align:left}.r.pick:hover{background:var(--step2)}
+
+/* people: avatar initials, the profile button and "Who's using this screen?" */
+.av{width:36px;height:36px;flex:none;border-radius:50%;display:grid;place-items:center;background:var(--step2);font-size:15px;font-weight:600}
+.av.big{width:48px;height:48px;font-size:19px}
+.prof{margin-top:auto;width:74px;min-height:64px;border-radius:18px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:11.5px;font-weight:500;color:var(--mute)}
+.prof:hover{color:var(--ink);background:var(--step)}
+.prof span:last-child{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 4px}
+.sheet.wide{width:min(560px,100%);padding:clamp(22px,4vw,34px)}
+.pps{display:grid;gap:4px;margin-top:18px}.pps .r{margin-top:0}
+.r.pick[aria-current=true]{background:var(--step2)}.r.pick[aria-current=true] .txt{font-weight:600}
+.r.pick[aria-current=true] .av{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--ink)}
+
+/* settings: admin gate, section tabs, members */
+.lockwall{padding:28px;max-width:620px}
+.stabs{margin-bottom:18px}
+.st h2+.meta{margin-bottom:6px}
+.set2{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:clamp(20px,4vw,48px);align-items:start}
+#memList{display:grid;gap:4px;margin-top:14px}#memList .r{margin-top:0}
+.mhead{display:flex;align-items:center;gap:14px;margin-bottom:8px}
+.lbl{display:block;font-size:13px;color:var(--mute);font-weight:500;margin:18px 0 8px}
+.acts.tight{margin-top:0;flex:none}
+@media(max-width:760px){
+ .set2{grid-template-columns:minmax(0,1fr)}
+ .prof{margin-top:0;width:72px;min-height:52px;font-size:10.5px}.prof .av{width:26px;height:26px;font-size:12px}
+}
+/* links into Settings (like "Set it up" on the weather card) disappear for those who can't open it */
+[data-who=child] a[href="#settings"],[data-who=guest] a[href="#settings"]{display:none}
