@@ -1,6 +1,6 @@
 // Google Calendar, signed in with the home's own Google app key (an OAuth client of the
 // "TV and Limited Input devices" type that the household creates in its own Google Cloud project).
-import { createDeviceSignIn, homeClock } from './oauthdevice.js';
+import { createDeviceSignIn, homeClock, homeToMs, nextDay } from './oauthdevice.js';
 
 const API = 'https://www.googleapis.com/calendar/v3';
 
@@ -14,6 +14,8 @@ export const googleProvider = {
   verificationUrl: 'https://www.google.com/device',
   apiOrigin: 'https://www.googleapis.com',
   scopes: 'openid email https://www.googleapis.com/auth/calendar.readonly',
+  // Google's code sign-in accepts only its full calendar permission for changes; the hub still writes to one calendar.
+  writeScopes: 'openid email https://www.googleapis.com/auth/calendar',
   refreshScopes: false,
   // The client ID ends in .apps.googleusercontent.com; the secret starts with GOCSPX- for new clients.
   checkApp({ clientId, clientSecret }) {
@@ -35,12 +37,28 @@ export const googleProvider = {
       for (const e of data.items ?? []) {
         if (e.status === 'cancelled' || !e.start) continue;
         const at = googleStart(e, tz);
-        if (at) out.push({ ...at, name: e.summary, place: e.location });
+        if (at) out.push({ ...at, name: e.summary, place: e.location, remoteId: e.id ? String(e.id) : null });
       }
       page = data.nextPageToken;
       if (!page || out.length >= 5000) break;
     }
     return out;
+  },
+  async write({ call, get }, action, remoteId, eventId, v, tz) {
+    const base = `${API}/calendars/${encodeURIComponent(remoteId)}/events`;
+    if (action === 'remove') { await call('DELETE', `${base}/${encodeURIComponent(eventId)}`); return eventId; }
+    // A changed start keeps the event's length there; a new one lasts an hour, or the whole day.
+    let length = null;
+    if (action === 'update') {
+      const old = await get(`${base}/${encodeURIComponent(eventId)}`);
+      length = old.start?.dateTime ? Date.parse(old.end?.dateTime) - Date.parse(old.start.dateTime) : null;
+    }
+    const when = v.time
+      ? (() => { const start = homeToMs(v.day, v.time, tz), end = homeClock(start + (length > 0 ? length : 3_600_000), tz); return { start: { dateTime: `${v.day}T${v.time}:00`, timeZone: tz }, end: { dateTime: `${end.day}T${end.time}:00`, timeZone: tz } }; })()
+      : { start: { date: v.day }, end: { date: nextDay(v.day) } };
+    const body = { summary: v.name, location: v.place, ...when };
+    const r = action === 'add' ? await call('POST', base, body) : await call('PATCH', `${base}/${encodeURIComponent(eventId)}`, body);
+    return r.id ? String(r.id) : eventId ?? null;
   },
 };
 

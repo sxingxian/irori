@@ -7,7 +7,7 @@ import {
 } from './auth.js';
 import { audit, auditPage } from './audit.js';
 import { getSetting, setSetting } from './db.js';
-import { addEvent, listEvents, removeEvent, setShared, updateEvent } from './calendar.js';
+import { listEvents, prepareAdd, prepareRemove, prepareUpdate, saveAdd, saveRemove, saveUpdate, setShared } from './calendar.js';
 import { createLinks } from './links.js';
 import { createPasskeys, listPasskeys, relyingParty, removePasskey } from './passkeys.js';
 import { addMember, clearPin, getMember, listMembers, membersWithPin, removeMember, setPin, updateMember, HAS_PIN } from './members.js';
@@ -301,20 +301,22 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       if (!(who.admin || (owner !== 'home' && who.self?.id === owner))) return send(res, 403, { error: owner === 'home' ? 'admin_required' : 'not_yours' });
       const ownerName = owner === 'home' ? 'the household' : getMember(db, owner).name;
       const by = who.admin?.name ?? who.self.name;
-      const LINK_STATUS = { not_found: 404, vault_locked: 503, google_unreachable: 502, microsoft_unreachable: 502, flow_expired: 410 };
+      const LINK_STATUS = { not_found: 404, vault_locked: 503, google_unreachable: 502, microsoft_unreachable: 502, flow_expired: 410, needs_write_signin: 409 };
       const linkReply = (r, ok = 200) => (r.error ? send(res, LINK_STATUS[r.error] ?? 422, { error: r.error }) : send(res, ok, { ...r, links: links.list(owner) }));
       if (route === 'GET /api/links') return send(res, 200, { links: links.list(owner), ready: Object.fromEntries(Object.entries(links.providers).map(([k, p]) => [k, p.appStatus().saved])) });
       // Signing in at Google or Microsoft with a code: start, ask how it's going, then keep the calendars picked.
-      const signIn = path.match(/^\/api\/links\/(google|microsoft)\/(start|poll|finish)$/);
+      const signIn = path.match(/^\/api\/links\/(google|microsoft)\/(start|poll|finish|allow)$/);
       if (signIn && req.method === 'POST') {
         const [, name, step] = signIn;
         const p = links.providers[name];
         let r;
         try {
-          r = step === 'start' ? await p.start(owner)
+          r = step === 'start' ? await p.start(owner, { write: body.write === true })
             : step === 'poll' ? await p.poll(String(body.flowId ?? ''), owner)
+            : step === 'allow' ? await links.allowWrite({ provider: name, owner, flowId: body.flowId, calendarId: body.calendarId })
             : await links.addAccount({ provider: name, owner, flowId: body.flowId, remoteIds: body.remoteIds });
         } catch (err) { r = { error: err.code && /^[a-z_]+$/.test(err.code) ? err.code : `${name}_unreachable` }; }
+        if (step === 'allow' && !r.error) audit(db, by, `Let the hub add events to ${r.link.name} (${PROVIDER_NAME[name]}, ${r.account}) for ${ownerName}`);
         if (step === 'finish' && !r.error) audit(db, by, `Signed in the ${PROVIDER_NAME[name]} account ${r.account} for ${ownerName}, ${r.added} calendar${r.added === 1 ? '' : 's'}`);
         return linkReply(r, step === 'finish' ? 201 : 200);
       }
@@ -323,26 +325,48 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
         if (!r.error) audit(db, by, `Linked the calendar ${r.link.name} for ${ownerName}`);
         return linkReply(r, 201);
       }
-      const one = path.match(/^\/api\/links\/(\d{1,9})(\/sync)?$/);
+      const one = path.match(/^\/api\/links\/(\d{1,9})(\/sync|\/write)?$/);
+      if (one?.[2] === '/write' && req.method === 'POST') {
+        const r = links.setWritable(owner, Number(one[1]), body.on === true);
+        if (!r.error) audit(db, by, body.on === true ? `Picked ${r.link.name} for new events for ${ownerName}` : `Stopped adding events to ${r.link.name} for ${ownerName}`);
+        return linkReply(r);
+      }
       if (one && !one[2] && req.method === 'DELETE') {
         const r = await links.remove(owner, Number(one[1]));
         if (!r.error) audit(db, by, `Removed the linked calendar ${r.link.name} from ${ownerName}`);
         return linkReply(r);
       }
-      if (one && one[2] && req.method === 'POST') return linkReply(await links.sync(owner, Number(one[1])));
+      if (one?.[2] === '/sync' && req.method === 'POST') return linkReply(await links.sync(owner, Number(one[1])));
       return send(res, 404, { error: 'not_found' });
     }
 
     // The calendar follows whoever is using the screen; the hub decides what they see and change.
-    const CAL_STATUS = { not_found: 404, read_only: 403, not_yours: 403 };
+    const CAL_STATUS = { not_found: 404, read_only: 403, not_yours: 403, no_write_access: 403, vault_locked: 503, google_unreachable: 502, microsoft_unreachable: 502 };
     const calReply = (result, ok = 200) => (result.error ? send(res, CAL_STATUS[result.error] ?? 422, { error: result.error }) : send(res, ok, result));
 
     if (route === 'GET /api/calendar') return calReply(listEvents(db, who.profile, query.get('from'), query.get('to')));
-    if (route === 'POST /api/events') return calReply(addEvent(db, who.profile, await readJson(req)), 201);
+    // Events in the picked linked calendar are written at its service first, then kept here.
+    const outside = async (ready, action, eventId) => (ready.cal?.linked ? links.writeEvent(ready.cal.id, action, eventId, ready.value) : { remoteId: null });
+    if (route === 'POST /api/events') {
+      const ready = prepareAdd(db, who.profile, await readJson(req));
+      if (ready.error) return calReply(ready);
+      const at = await outside(ready, 'add');
+      return calReply(at.error ? at : saveAdd(db, who.profile, ready, at.remoteId), 201);
+    }
 
     const ev = path.match(/^\/api\/events\/(\d{1,12})$/);
-    if (ev && req.method === 'PATCH') return calReply(updateEvent(db, who.profile, Number(ev[1]), await readJson(req)));
-    if (ev && req.method === 'DELETE') return calReply(removeEvent(db, who.profile, Number(ev[1])));
+    if (ev && req.method === 'PATCH') {
+      const ready = prepareUpdate(db, who.profile, Number(ev[1]), await readJson(req));
+      if (ready.error) return calReply(ready);
+      const at = await outside(ready, 'update', ready.event.remote_id);
+      return calReply(at.error ? at : saveUpdate(db, ready, at.remoteId ?? ready.event.remote_id));
+    }
+    if (ev && req.method === 'DELETE') {
+      const ready = prepareRemove(db, who.profile, Number(ev[1]));
+      if (ready.error) return calReply(ready);
+      const at = await outside(ready, 'remove', ready.event.remote_id);
+      return calReply(at.error ? at : saveRemove(db, ready));
+    }
 
     const cal = path.match(/^\/api\/calendars\/(\d{1,9})$/);
     if (cal && req.method === 'PUT') {

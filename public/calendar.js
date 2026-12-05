@@ -26,7 +26,20 @@ const MSG = {
   read_only: 'You can’t change that calendar.',
   not_found: 'That event is gone. It may have been removed on another screen.',
   too_many: 'That calendar is full. Remove old events first.',
+  cant_move: 'Events can’t move between the hub and an outside calendar. Add it again there instead.',
+  signin_expired: 'The sign-in for that calendar expired. Sign in again in Settings.',
+  no_write_access: 'That account no longer lets the hub add events. Turn “Add events here” on again in Settings.',
+  google_unreachable: 'Google didn’t answer, so nothing changed. Try again in a minute.',
+  microsoft_unreachable: 'Microsoft didn’t answer, so nothing changed. Try again in a minute.',
+  vault_locked: 'Saved keys are locked on the hub, so outside calendars can’t change.',
 };
+const SERVICE = { google: 'Google', microsoft: 'Outlook' };
+// The sheet says where an event will go: this hub only, or also the picked outside calendar.
+function evNote() {
+  const c = calendars.find((x) => x.id === Number($('#evCal').value));
+  $('#evNote').textContent = c?.linked ? `Also saved in ${SERVICE[c.service] ?? 'the outside calendar'}, so it shows on phones too.`
+    : editing ? 'Changes show on every screen that can see this calendar.' : 'Kept on this hub. Nothing leaves the home.';
+}
 
 let profile = { kind: 'household' };
 let calendars = [], events = [];
@@ -95,7 +108,8 @@ function body(list) {
 
 function whose(c) {
   if (c.linked) {
-    const from = c.mine ? (c.shared ? 'Yours, linked · shared with the household' : 'Yours, linked · only you see it') : c.owner === 'Household' ? 'Linked for everyone · read-only' : `${c.owner}’s, linked · read-only`;
+    const rw = c.canWrite ? 'new events can go here' : 'read-only';
+    const from = c.mine ? (c.shared ? 'Yours, linked · shared with the household' : 'Yours, linked · only you see it') + (c.writable ? ' · new events can go here' : '') : c.owner === 'Household' ? `Linked for everyone · ${rw}` : `${c.owner}’s, linked · ${rw}`;
     return c.error ? `${from} · last sync failed` : from;
   }
   if (c.household) return profile.kind === 'member' && profile.role === 'child' ? 'Everyone at home · you can look' : 'Everyone at home can add events';
@@ -145,19 +159,21 @@ function drawNext() {
 /* ---------- add and edit, in one sheet */
 let editing = null;
 function openEv(e) {
-  const writable = calendars.filter((c) => c.canWrite);
+  let writable = calendars.filter((c) => c.canWrite);
   if (!writable.length) return;
   editing = e ?? null;
+  // An event stays where it is kept: on the hub, or at its outside calendar.
+  if (e) { const home = calendars.find((c) => c.id === e.calendarId); writable = writable.filter((c) => !!c.linked === !!home?.linked && (!c.linked || c.id === e.calendarId)); }
   const t = today(), day = e ? e.day : iso(CV.at < t ? t : CV.at);
   $('#evT').textContent = e ? 'Edit event' : 'Add event';
-  $('#evNote').textContent = e ? 'Changes show on every screen that can see this calendar.' : 'Kept on this hub. Nothing leaves the home.';
   $('#evSave').textContent = e ? 'Save' : 'Add';
   $('#evName').value = e?.name ?? '';
   $('#evDate').value = day;
   $('#evTime').value = e ? e.time ?? '' : '18:00';
   $('#evPlace').value = e?.place ?? '';
   const pick = e?.calendarId ?? (writable.find((c) => c.household) ?? writable[0]).id;
-  $('#evCal').innerHTML = writable.map((c) => `<option value="${c.id}"${c.id === pick ? ' selected' : ''}>${esc(c.name)}</option>`).join('');
+  $('#evCal').innerHTML = writable.map((c) => `<option value="${c.id}"${c.id === pick ? ' selected' : ''}>${esc(c.name)}${c.linked ? ` · ${esc(SERVICE[c.service] ?? '')}` : ''}</option>`).join('');
+  evNote();
   $('#app').inert = true;
   $('#evSheet').hidden = false;
   $('#evName').focus();
@@ -186,6 +202,8 @@ async function saveEv(ev) {
 
 function saveHidden() { localStorage.setItem('irori.calHidden', JSON.stringify([...hidden])); }
 async function refresh() { await Promise.all([load(), loadNext()]); }
+// Opening the calendar reloads it, so calendars linked or picked in Settings show straight away.
+export function showCalendar() { if (profile.kind !== 'guest') refresh(); }
 
 function onAgenda(e) {
   const mode = e.target.closest('[data-cv]')?.dataset.cv;
@@ -230,6 +248,7 @@ export function startCalendar() {
   $('#evNew').addEventListener('click', () => openEv());
   $('#evCancel').addEventListener('click', closeEv);
   $('#evForm').addEventListener('submit', saveEv);
+  $('#evCal').addEventListener('change', evNote);
   $('#nextPager').addEventListener('click', (e) => { const d = Number(e.target.closest('[data-pg]')?.dataset.pg); if (d) { nextPg += d; drawNext(); } });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeEv(); });
   // shortcut: Next up refetches every 5 minutes; edits on another screen show up within that.
