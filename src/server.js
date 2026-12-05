@@ -88,6 +88,10 @@ async function serveStatic(req, res, publicDir) {
   }
 }
 
+// Tailscale is the only way in from outside, so its name stands for "away from home".
+// shortcut: a phone at home using the Tailscale name counts as outside too; that only means a passkey for Settings.
+export const fromOutside = (req) => /\.ts\.net(:\d+)?$/i.test(req.headers.host ?? '');
+
 const ROLE_WORD = { admin: 'an Admin', adult: 'an Adult', child: 'a Child' };
 const actorOf = (w) => w.admin?.name ?? (w.profile.kind === 'member' ? w.profile.name : w.profile.kind === 'guest' ? 'Guest' : 'Household');
 
@@ -114,7 +118,7 @@ export function createHub({ db, weather, publicDir, allowedHosts = [] }) {
       const mine = profile.kind === 'member' && HAS_PIN(profile.role) ? listPasskeys(db, profile.id) : null;
       return send(res, 200, {
         signedIn: true, mustChangePin: setup !== null, setupMemberId: setup, profile, admin: !!admin, members: listMembers(db),
-        passkeysHere: !!relyingParty(req), myPasskeys: mine,
+        passkeysHere: !!relyingParty(req), myPasskeys: mine, outside: fromOutside(req),
       });
     }
 
@@ -237,7 +241,10 @@ export function createHub({ db, weather, publicDir, allowedHosts = [] }) {
       return send(res, 404, { error: 'not_found' });
     }
 
+    // From outside the home (the hub's Tailscale name), Settings open with an admin's passkey only.
+    // A PIN can be watched or guessed; a passkey can't be phished or reused.
     if (route === 'POST /api/admin') {
+      if (fromOutside(req)) return send(res, 403, { error: 'passkey_required' });
       const result = await checkPin(db, (await readJson(req)).pin, membersWithPin(db, ['admin']));
       if (!result.ok) return failed(result);
       unlockAdmin(db, session, result.member);

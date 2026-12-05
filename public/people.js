@@ -1,6 +1,6 @@
 // Who is using this screen, the admin gate on Settings, and Settings, Members.
 // The hub decides every permission; this page only shows what the hub allows.
-import { $, api, esc, pad, toast, wrongPin, MESSAGES, askPin, askNewPin, makePasskey, passkeysWork, setPasskeysHere, passkeysHere } from './ui.js';
+import { $, api, esc, pad, toast, wrongPin, MESSAGES, askPin, askNewPin, makePasskey, getPasskey, passkeysWork, setPasskeysHere, passkeysHere } from './ui.js';
 
 const ROLE = { admin: 'Admin', adult: 'Adult', child: 'Child' };
 const ROLE_NOTE = {
@@ -130,6 +130,10 @@ async function idleCheck() {
 
 function renderSettings() {
   $('#setLock').hidden = me.admin;
+  $('#lockNote').textContent = me.outside
+    ? 'You’re reaching the hub from outside the home, so Settings open with an admin’s passkey only. Add one from your name in the menu.'
+    : 'Confirm it’s you with an admin’s PIN or passkey. Settings close again when the screen goes back to Household.';
+  $('#setUnlock').textContent = me.outside ? 'Use a passkey' : 'Continue as admin';
   $('#setOpen').hidden = !me.admin;
   if (!me.admin) return;
   for (const b of document.querySelectorAll('#stabs [data-st]')) b.setAttribute('aria-pressed', b.dataset.st === stab);
@@ -175,6 +179,14 @@ async function loadAudit() {
 }
 
 async function unlock() {
+  if (me.outside) {
+    if (!passkeysWork() || !me.passkeysHere) return toast(MESSAGES.passkey_required);
+    const credential = await getPasskey();
+    if (!credential) return toast('The passkey was not used. Try again.');
+    const r = await api('POST', '/api/passkeys/use', { credential, purpose: 'admin' });
+    if (r.status !== 200) return toast(MESSAGES[r.error] ?? 'That passkey is not known here.');
+    return refresh();
+  }
   const r = await askPin('An admin’s PIN', 'To open Settings.', (pin) => api('POST', '/api/admin', { pin }),
     (credential) => api('POST', '/api/passkeys/use', { credential, purpose: 'admin' }));
   if (r) await refresh();
