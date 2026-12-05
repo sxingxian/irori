@@ -26,6 +26,17 @@ const MIGRATIONS = [
      until INTEGER NOT NULL DEFAULT 0
    ) STRICT;
    CREATE INDEX sessions_signed_by ON sessions(signed_by);`,
+  // The audit log. Rows can't be changed, and can only be deleted once they are a year old,
+  // so not even an admin with the database open through the app can rewrite history.
+  `CREATE TABLE audit (
+     id INTEGER PRIMARY KEY,
+     at INTEGER NOT NULL,
+     who TEXT NOT NULL,
+     what TEXT NOT NULL
+   ) STRICT;
+   CREATE TRIGGER audit_no_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT, 'audit is append-only'); END;
+   CREATE TRIGGER audit_no_early_delete BEFORE DELETE ON audit WHEN old.at > CAST(unixepoch('subsec') * 1000 AS INTEGER) - 31536000000
+     BEGIN SELECT RAISE(ABORT, 'audit entries are kept for a year'); END;`,
 ];
 
 export function openDb(file) {

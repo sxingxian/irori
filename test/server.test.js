@@ -7,9 +7,9 @@ import { ensureSetup } from '../src/auth.js';
 import { createHub, hostAllowed } from '../src/server.js';
 import { createWeather } from '../src/weather.js';
 
-let server, base;
+let server, base, db;
 before(async () => {
-  const db = openDb(':memory:');
+  db = openDb(':memory:');
   await ensureSetup(db);
   const weather = createWeather(db, async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ results: [{ name: 'Paris', country: 'France', latitude: 48.85341, longitude: 2.3488 }] }) }));
   server = createHub({ db, weather, publicDir: fileURLToPath(new URL('../public', import.meta.url)) });
@@ -149,6 +149,36 @@ test('members, their PINs and switching who uses the screen', async () => {
   const left = await call('DELETE', `/api/members/${mia.id}`, {}, cookie);
   assert.deepEqual(left.members.map((m) => m.name), ['Admin', 'Sam']);
   assert.equal((await call('PATCH', `/api/members/${sam.id}`, { name: 'Samantha' }, cookie)).members[1].name, 'Samantha');
+});
+
+test('the audit log records what people did, and only admins can read it', async () => {
+  const cookie = adminCookie;
+  await call('POST', '/api/profile', { to: 'household' }, cookie);
+  assert.equal((await get('/api/audit', cookie)).error, 'admin_required');
+  for (let i = 0; i < 5; i++) await call('POST', '/api/admin', { pin: '0000' }, cookie);
+  // Every keypad is paused now, so read the log straight from the hub's database, then lift the pause.
+  const lines = db.prepare('SELECT who, what FROM audit ORDER BY id').all().map((r) => `${r.who}: ${r.what}`);
+  assert.deepEqual(lines, [
+    'Admin: Signed in a screen',
+    'Admin: Changed the setup PIN 8888',
+    'Admin: Opened admin settings',
+    'Admin: Changed the weather settings',
+    'Admin: Added Sam as an Adult',
+    'Admin: Added Mia as a Child',
+    'Admin: Set Sam’s PIN',
+    'Sam: Signed in a screen',
+    'Admin: Opened admin settings',
+    'Admin: Cleared Sam’s PIN',
+    'Admin: Removed Mia',
+    'Admin: Renamed Sam to Samantha',
+    'Someone: Wrong PIN 5 times. Every keypad paused for 30 s',
+  ]);
+  db.prepare("UPDATE settings SET value = '0' WHERE key = 'pin_locked_until'").run();
+  await call('POST', '/api/admin', { pin: '4719' }, cookie);
+  const page = await get('/api/audit', cookie);
+  assert.equal(page.entries.length, 8);
+  assert.equal(page.more, true);
+  assert.equal(page.entries[0].what, 'Opened admin settings');
 });
 
 test('changing your own PIN needs the current one and signs out its other screens', async () => {

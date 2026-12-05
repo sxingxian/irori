@@ -5,6 +5,7 @@ import { openDb } from './db.js';
 import { ensureSetup } from './auth.js';
 import { createHub } from './server.js';
 import { createWeather } from './weather.js';
+import { pruneAudit } from './audit.js';
 
 const dataDir = process.env.IRORI_DATA ?? './data';
 const port = Number(process.env.IRORI_PORT ?? 8080);
@@ -15,6 +16,8 @@ const allowedHosts = (process.env.IRORI_HOSTS ?? '').split(',').map((h) => h.tri
 mkdirSync(dataDir, { recursive: true, mode: 0o700 });
 const db = openDb(join(dataDir, 'irori.db'));
 await ensureSetup(db);
+pruneAudit(db);
+setInterval(() => pruneAudit(db), 24 * 3600_000).unref();
 
 const weather = createWeather(db);
 weather.start();

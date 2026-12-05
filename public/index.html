@@ -93,10 +93,20 @@
      </div>
     </section>
 
-    <section class="gl pad st" data-panel="security" aria-labelledby="secT">
-     <h2 id="secT">Security</h2>
-     <p class="meta">Each admin and adult has their own PIN; children switch with a tap. Five wrong tries on any keypad pause every keypad for 30 seconds, doubling each time, up to 15 minutes.</p>
-     <p class="meta">People change their own PIN, or sign this screen out, from their name in the menu.</p>
+    <section class="gl pad st" data-panel="security" aria-label="Security">
+     <div class="set2">
+      <div>
+       <h2>Keypads</h2>
+       <p class="meta">Each admin and adult has their own PIN; children switch with a tap. Five wrong tries on any keypad pause every keypad for 30 seconds, doubling each time, up to 15 minutes.</p>
+       <p class="meta">People change their own PIN, or sign this screen out, from their name in the menu.</p>
+      </div>
+      <div>
+       <h2>Audit log</h2>
+       <div class="rows" id="auditList" aria-live="polite"></div>
+       <div class="acts" id="auditPager"><button class="pill" type="button" data-pg="newer">Newer</button><button class="pill" type="button" data-pg="older">Older</button></div>
+       <p class="meta">Kept for a year. Nobody can edit or delete entries, including admins.</p>
+      </div>
+     </div>
     </section>
    </div>
   </section>

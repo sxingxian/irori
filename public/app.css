@@ -140,7 +140,7 @@ main{padding:28px clamp(18px,3vw,44px) 140px;max-width:1360px;width:100%}
 .av.big{width:48px;height:48px;font-size:19px}
 .prof{margin-top:auto;width:74px;min-height:64px;border-radius:18px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;font-size:11.5px;font-weight:500;color:var(--mute)}
 .prof:hover{color:var(--ink);background:var(--step)}
-.prof span:last-child{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 4px}
+.prof span:last-child{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;letter-spacing:-.01em}
 .sheet.wide{width:min(560px,100%);padding:clamp(22px,4vw,34px)}
 .pps{display:grid;gap:4px;margin-top:18px}.pps .r{margin-top:0}
 .r.pick[aria-current=true]{background:var(--step2)}.r.pick[aria-current=true] .txt{font-weight:600}
@@ -161,3 +161,6 @@ main{padding:28px clamp(18px,3vw,44px) 140px;max-width:1360px;width:100%}
 }
 /* links into Settings (like "Set it up" on the weather card) disappear for those who can't open it */
 [data-who=child] a[href="#settings"],[data-who=guest] a[href="#settings"]{display:none}
+/* audit log: a time tag, then who and what */
+#auditList{display:grid;gap:4px;margin-top:14px}#auditList .r{margin-top:0;justify-content:flex-start}
+.tag{flex:none;width:7.5em;font-size:13px;color:var(--mute)}
