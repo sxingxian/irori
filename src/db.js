@@ -54,6 +54,13 @@ const MIGRATIONS = [
    ALTER TABLE sessions ADD COLUMN label TEXT NOT NULL DEFAULT 'A screen';
    ALTER TABLE sessions ADD COLUMN how TEXT NOT NULL DEFAULT 'pin';
    ALTER TABLE sessions ADD COLUMN last_seen INTEGER NOT NULL DEFAULT 0;`,
+  // Saved keys, sealed by the vault. The plain value is never stored, only the sealed bytes.
+  `CREATE TABLE secrets (
+     name TEXT PRIMARY KEY,
+     sealed BLOB NOT NULL,
+     last4 TEXT NOT NULL,
+     updated_at INTEGER NOT NULL
+   ) STRICT;`,
 ];
 
 export function openDb(file) {

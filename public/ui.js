@@ -47,6 +47,7 @@ export const MESSAGES = {
   too_many_passkeys: 'Up to 10 passkeys each. Remove an old one first.',
   passkey_exists: 'That passkey is already added.',
   passkey_refused: 'The passkey did not check out. Try again.',
+  bad_home_name: 'Use 1 to 6 characters.',
   passkey_required: 'From outside the home, Settings need an admin’s passkey. Add one from your name in the menu, at home or here.',
 };
 
@@ -176,3 +177,18 @@ export const pad = (() => {
   };
 })();
 
+
+// The one pager, as in the mockup: newer and older arrows around "1–8 of 23".
+const CHEV = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d < 0 ? 'M14.5 6l-6 6 6 6' : 'M9.5 6l6 6-6 6'}"/></svg>`;
+export function drawPager(nav, { page, size, total }, what = 'entries') {
+  const from = total ? page * size + 1 : 0, to = Math.min(total, (page + 1) * size);
+  nav.innerHTML = `<button class="pill ib" type="button" data-pg="-1" ${page > 0 ? '' : 'disabled'} aria-label="Newer ${what}">${CHEV(-1)}</button>`
+    + `<span class="num" aria-live="polite">${total ? (from === to ? `${to}` : `${from}–${to}`) : 0} of ${total}</span>`
+    + `<button class="pill ib" type="button" data-pg="1" ${to < total ? '' : 'disabled'} aria-label="Older ${what}">${CHEV(1)}</button>`;
+}
+
+// The home's name, shown at the top of every screen and in the window title.
+export function showHomeName(name) {
+  for (const el of document.querySelectorAll('[data-home]')) el.textContent = name;
+  document.title = name;
+}

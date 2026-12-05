@@ -6,13 +6,15 @@ import { openDb } from '../src/db.js';
 import { ensureSetup } from '../src/auth.js';
 import { createHub, hostAllowed } from '../src/server.js';
 import { createWeather } from '../src/weather.js';
+import { createVault } from '../src/vault.js';
+import { randomBytes } from 'node:crypto';
 
 let server, base, db;
 before(async () => {
   db = openDb(':memory:');
   await ensureSetup(db);
   const weather = createWeather(db, async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ results: [{ name: 'Paris', country: 'France', latitude: 48.85341, longitude: 2.3488 }] }) }));
-  server = createHub({ db, weather, publicDir: fileURLToPath(new URL('../public', import.meta.url)) });
+  server = createHub({ db, vault: createVault(db, randomBytes(32)), weather, publicDir: fileURLToPath(new URL('../public', import.meta.url)) });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}`;
 });
@@ -69,7 +71,7 @@ const call = async (method, path, body, cookie) => { const r = await json(method
 let adminCookie;
 
 test('full first-run flow: 8888, forced change, new PIN', async () => {
-  assert.deepEqual(await (await fetch(base + '/api/me')).json(), { signedIn: false, passkeysHere: false });
+  assert.deepEqual(await (await fetch(base + '/api/me')).json(), { signedIn: false, passkeysHere: false, homeName: 'irori' });
   assert.equal((await fetch(base + '/api/anything')).status, 401);
   assert.equal((await fetch(base + '/api/weather')).status, 401, 'weather needs sign-in');
 
@@ -177,7 +179,7 @@ test('the audit log records what people did, and only admins can read it', async
   await call('POST', '/api/admin', { pin: '4719' }, cookie);
   const page = await get('/api/audit', cookie);
   assert.equal(page.entries.length, 8);
-  assert.equal(page.more, true);
+  assert.ok(page.total > 8);
   assert.equal(page.entries[0].what, 'Opened admin settings');
 });
 
@@ -197,6 +199,28 @@ test('admins see every signed-in screen, sign one out, and pair the kiosk', asyn
   await call('PUT', '/api/screens/kiosk', { on: false }, cookie);
   await call('POST', '/api/profile', { to: 'household' }, cookie);
   assert.equal((await get('/api/screens', cookie)).error, 'admin_required');
+});
+
+test('the recovery key is for admins only, and viewing it is logged', async () => {
+  const cookie = adminCookie;
+  await call('POST', '/api/admin', { pin: '4719' }, cookie);
+  assert.equal((await get('/api/vault', cookie)).locked, false);
+  const { recoveryKey } = await call('POST', '/api/vault/recovery', {}, cookie);
+  assert.match(recoveryKey, /^([0-9A-HJKMNP-TV-Z]{4}-){12}[0-9A-HJKMNP-TV-Z]{4}$/);
+  assert.equal(db.prepare('SELECT what FROM audit ORDER BY id DESC LIMIT 1').get().what, 'Viewed the recovery key');
+  await call('POST', '/api/profile', { to: 'household' }, cookie);
+  assert.equal((await call('POST', '/api/vault/recovery', {}, cookie)).error, 'admin_required');
+});
+
+test('admins name the home, 1 to 6 characters', async () => {
+  const cookie = adminCookie;
+  assert.equal((await get('/api/me', cookie)).homeName, 'irori');
+  assert.equal((await call('PUT', '/api/home', { name: 'Tan' }, cookie)).error, 'admin_required');
+  await call('POST', '/api/admin', { pin: '4719' }, cookie);
+  for (const name of ['', '   ', 'Sevenxx', 'a‮b', 42]) assert.equal((await call('PUT', '/api/home', { name }, cookie)).error, 'bad_home_name', String(name));
+  assert.equal((await call('PUT', '/api/home', { name: ' Café🏠 ' }, cookie)).homeName, 'Café🏠', 'an emoji counts as one');
+  assert.equal((await (await fetch(base + '/api/me')).json()).homeName, 'Café🏠', 'the sign-in sheet shows it too');
+  await call('PUT', '/api/home', { name: 'irori' }, cookie);
 });
 
 test('changing your own PIN needs the current one and signs out its other screens', async () => {
