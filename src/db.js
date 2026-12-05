@@ -90,6 +90,17 @@ const MIGRATIONS = [
    ALTER TABLE calendars ADD COLUMN sync_error TEXT;
    ALTER TABLE calendars ADD COLUMN etag TEXT;
    ALTER TABLE sessions ADD COLUMN self_id INTEGER REFERENCES members(id) ON DELETE SET NULL;`,
+  // Accounts signed in at an outside service (Google now, Microsoft next). Their tokens live in the vault.
+  // Each picked calendar of an account is a calendars row pointing back at it.
+  `CREATE TABLE accounts (
+     id INTEGER PRIMARY KEY,
+     owner_id INTEGER REFERENCES members(id) ON DELETE CASCADE,
+     provider TEXT NOT NULL,
+     label TEXT NOT NULL,
+     created_at INTEGER NOT NULL
+   ) STRICT;
+   ALTER TABLE calendars ADD COLUMN account_id INTEGER REFERENCES accounts(id) ON DELETE CASCADE;
+   ALTER TABLE calendars ADD COLUMN remote_id TEXT;`,
 ];
 
 export function openDb(file) {

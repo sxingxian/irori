@@ -111,6 +111,8 @@
     <section class="gl pad st" data-panel="ints" aria-label="Integrations">
      <h2>Calendars</h2>
      <div id="adminLinks"></div>
+     <h3>Google app key</h3>
+     <div class="r" id="gappRow"><div class="txt" id="gappTxt">Not set up<small>Lets people sign in with Google to link their calendars.</small></div><div class="acts tight"><button class="pill" type="button" id="gappSet">Set up</button><button class="pill ib" type="button" id="gappDel" aria-label="Remove the Google app key" title="Remove" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg></button></div></div>
      <h2 class="h2gap" id="wxT">Weather</h2>
      <p class="meta">From Open-Meteo: free, no account. Only your town's rough location, to about 1 km, leaves the hub.</p>
      <div id="wxPlace"></div>
@@ -267,6 +269,46 @@
    <button class="pill" type="button" id="linkCancel">Cancel</button>
   </div>
  </form>
+</div>
+
+<div class="ov" id="gappSheet" role="dialog" aria-modal="true" aria-labelledby="gappT" hidden>
+ <form class="sheet gl wide" id="gappForm" tabindex="-1">
+  <h2 id="gappT">The home’s Google app key</h2>
+  <p class="meta">Google asks each app to have its own key. This home makes its own in a free Google Cloud project, so sign-ins go straight from Google to your hub. About 10 minutes, once.</p>
+  <ol class="steps">
+   <li>Open <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener noreferrer">Google Cloud</a> and create a project, for example “irori home”.</li>
+   <li>In APIs &amp; Services, Library, turn on the <b>Google Calendar API</b>.</li>
+   <li>In OAuth consent screen, pick External, fill in the app name and your email, then <b>Publish app</b>. Left in Testing, Google signs everyone out every 7 days.</li>
+   <li>In Credentials, Create credentials, OAuth client ID, pick <b>TV and Limited Input devices</b>.</li>
+   <li>Copy the client ID and client secret here.</li>
+  </ol>
+  <label class="lbl" for="gappId">Client ID</label>
+  <input class="f" id="gappId" maxlength="250" autocomplete="off" spellcheck="false" placeholder="…apps.googleusercontent.com" required>
+  <label class="lbl" for="gappSecret">Client secret</label>
+  <input class="f" id="gappSecret" type="password" maxlength="250" autocomplete="off" spellcheck="false" placeholder="GOCSPX-…" required>
+  <p class="meta">Saved encrypted on the hub. It is never shown again; to change it, set it up again.</p>
+  <div class="acts">
+   <button class="pill solid" type="submit">Save</button>
+   <button class="pill" type="button" id="gappCancel">Cancel</button>
+  </div>
+ </form>
+</div>
+
+<div class="ov" id="gSheet" role="dialog" aria-modal="true" aria-labelledby="gT" hidden>
+ <div class="sheet gl wide" tabindex="-1">
+  <h2 id="gT">Sign in with Google</h2>
+  <div id="gStep1">
+   <p class="meta">On any phone or computer, go to <a href="https://www.google.com/device" target="_blank" rel="noopener noreferrer">google.com/device</a> and enter this code.</p>
+   <p class="gcode num" id="gCode" aria-live="polite"></p>
+   <p class="meta" id="gWait" role="status">Waiting for you to sign in…</p>
+  </div>
+  <form id="gStep2" hidden>
+   <p class="meta" id="gWho"></p>
+   <h3>Calendars to show</h3>
+   <div class="rows" id="gCals"></div>
+  </form>
+  <div class="acts"><button class="pill solid" type="submit" form="gStep2" id="gAdd" hidden>Add</button><button class="pill" type="button" id="gCancel">Cancel</button></div>
+ </div>
 </div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>

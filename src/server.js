@@ -300,9 +300,18 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       if (!(who.admin || (owner !== 'home' && who.self?.id === owner))) return send(res, 403, { error: owner === 'home' ? 'admin_required' : 'not_yours' });
       const ownerName = owner === 'home' ? 'the household' : getMember(db, owner).name;
       const by = who.admin?.name ?? who.self.name;
-      const LINK_STATUS = { not_found: 404, vault_locked: 503 };
+      const LINK_STATUS = { not_found: 404, vault_locked: 503, google_unreachable: 502, flow_expired: 410 };
       const linkReply = (r, ok = 200) => (r.error ? send(res, LINK_STATUS[r.error] ?? 422, { error: r.error }) : send(res, ok, { ...r, links: links.list(owner) }));
-      if (route === 'GET /api/links') return send(res, 200, { links: links.list(owner) });
+      if (route === 'GET /api/links') return send(res, 200, { links: links.list(owner), googleReady: links.google.appStatus().saved });
+      // Google sign-in with a code: start, ask how it's going, then keep the calendars picked.
+      const googleCall = async (fn) => { try { return await fn(); } catch (err) { return { error: err.code && /^[a-z_]+$/.test(err.code) ? err.code : 'google_unreachable' }; } };
+      if (route === 'POST /api/links/google/start') return linkReply(await googleCall(() => links.google.start(owner)));
+      if (route === 'POST /api/links/google/poll') return linkReply(await googleCall(() => links.google.poll(String(body.flowId ?? ''), owner)));
+      if (route === 'POST /api/links/google/finish') {
+        const r = await googleCall(() => links.addGoogle({ owner, flowId: body.flowId, remoteIds: body.remoteIds }));
+        if (!r.error) audit(db, by, `Signed in the Google account ${r.account} for ${ownerName}, ${r.added} calendar${r.added === 1 ? '' : 's'}`);
+        return linkReply(r, 201);
+      }
       if (route === 'POST /api/links') {
         const r = await links.add({ owner, name: body.name, url: body.url });
         if (!r.error) audit(db, by, `Linked the calendar ${r.link.name} for ${ownerName}`);
@@ -310,7 +319,7 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       }
       const one = path.match(/^\/api\/links\/(\d{1,9})(\/sync)?$/);
       if (one && !one[2] && req.method === 'DELETE') {
-        const r = links.remove(owner, Number(one[1]));
+        const r = await links.remove(owner, Number(one[1]));
         if (!r.error) audit(db, by, `Removed the linked calendar ${r.link.name} from ${ownerName}`);
         return linkReply(r);
       }
@@ -369,6 +378,20 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
     }
 
     if (route === 'GET /api/vault') return send(res, 200, { locked: vault.locked });
+
+    // The home's own Google app key (client ID and secret). Saved sealed; only whether it's saved comes back.
+    if (route === 'GET /api/google/app') return send(res, 200, links.google.appStatus());
+    if (route === 'PUT /api/google/app') {
+      const problem = links.google.setApp(await readJson(req));
+      if (problem) return send(res, problem === 'vault_locked' ? 503 : 422, { error: problem });
+      audit(db, by, 'Saved the Google app key');
+      return send(res, 200, links.google.appStatus());
+    }
+    if (route === 'DELETE /api/google/app') {
+      links.google.removeApp();
+      audit(db, by, 'Removed the Google app key');
+      return send(res, 200, links.google.appStatus());
+    }
 
     // The recovery key restores saved keys after a disk dies. Shown only to an admin, on request, and logged.
     if (route === 'POST /api/vault/recovery') {
