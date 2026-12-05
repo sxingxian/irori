@@ -6,6 +6,7 @@ import {
   checkPin, createSession, MAX_TRIES, deleteSession, forgetMember, getSession, setProfile, setupPending, touch, unlockAdmin, whoIs, SESSION_MS,
 } from './auth.js';
 import { audit, auditPage } from './audit.js';
+import { createPasskeys, listPasskeys, relyingParty, removePasskey } from './passkeys.js';
 import { addMember, clearPin, getMember, listMembers, membersWithPin, removeMember, setPin, updateMember, HAS_PIN } from './members.js';
 
 const COOKIE = 'irori_session';
@@ -92,6 +93,7 @@ const actorOf = (w) => w.admin?.name ?? (w.profile.kind === 'member' ? w.profile
 
 export function createHub({ db, weather, publicDir, allowedHosts = [] }) {
   publicDir = resolve(publicDir);
+  const passkeys = createPasskeys(db);
 
   async function api(req, res, path, query) {
     const token = readCookie(req);
@@ -105,10 +107,14 @@ export function createHub({ db, weather, publicDir, allowedHosts = [] }) {
     };
 
     if (route === 'GET /api/me') {
-      if (!session) return send(res, 200, { signedIn: false });
+      if (!session) return send(res, 200, { signedIn: false, passkeysHere: !!relyingParty(req) });
       const { profile, admin } = whoIs(db, session);
       const setup = setupPending(db) ? db.prepare('SELECT id FROM members WHERE pin_is_default = 1 ORDER BY id LIMIT 1').get().id : null;
-      return send(res, 200, { signedIn: true, mustChangePin: setup !== null, setupMemberId: setup, profile, admin: !!admin, members: listMembers(db) });
+      const mine = profile.kind === 'member' && HAS_PIN(profile.role) ? listPasskeys(db, profile.id) : null;
+      return send(res, 200, {
+        signedIn: true, mustChangePin: setup !== null, setupMemberId: setup, profile, admin: !!admin, members: listMembers(db),
+        passkeysHere: !!relyingParty(req), myPasskeys: mine,
+      });
     }
 
     // Any admin's or adult's PIN signs a screen in. Children and guests switch on a screen already signed in.
@@ -123,6 +129,22 @@ export function createHub({ db, weather, publicDir, allowedHosts = [] }) {
       if (session) audit(db, actorOf(whoIs(db, session)), 'Signed out a screen');
       deleteSession(db, token);
       return send(res, 204, '', { 'set-cookie': sessionCookie(req, '', 0) });
+    }
+
+    // Signing a screen in with a passkey. The options carry a fresh challenge and nothing about the home.
+    if (route === 'POST /api/passkeys/options') {
+      const rp = relyingParty(req);
+      if (!rp) return send(res, 422, { error: 'passkeys_unavailable' });
+      return send(res, 200, passkeys.startLogin(rp).options);
+    }
+
+    if (route === 'POST /api/passkeys/signin') {
+      const rp = relyingParty(req);
+      if (!rp) return send(res, 422, { error: 'passkeys_unavailable' });
+      const { member, error } = passkeys.finishLogin(rp, (await readJson(req)).credential);
+      if (error || !HAS_PIN(member.role)) return send(res, 401, { error: error ?? 'passkey_refused' });
+      audit(db, member.name, 'Signed in a screen with a passkey');
+      return send(res, 200, { mustChangePin: setupPending(db) }, signIn(member));
     }
 
     if (!session) return send(res, 401, { error: 'signed_out' });
@@ -169,6 +191,50 @@ export function createHub({ db, weather, publicDir, allowedHosts = [] }) {
     }
 
     // Settings need an admin's PIN on top of whoever is using the screen, and close with the profile.
+    // A passkey instead of a PIN, to switch to yourself or to open Settings.
+    if (route === 'POST /api/passkeys/use') {
+      const rp = relyingParty(req);
+      if (!rp) return send(res, 422, { error: 'passkeys_unavailable' });
+      const { credential, purpose } = await readJson(req);
+      if (purpose !== 'profile' && purpose !== 'admin') return send(res, 422, { error: 'bad_purpose' });
+      const { member, error } = passkeys.finishLogin(rp, credential);
+      if (error) return send(res, 401, { error });
+      if (purpose === 'admin') {
+        if (member.role !== 'admin') return send(res, 403, { error: 'not_admin' });
+        unlockAdmin(db, session, member);
+        audit(db, member.name, 'Opened admin settings with a passkey');
+        return send(res, 200, { admin: true });
+      }
+      setProfile(db, session, { memberId: member.id });
+      return send(res, 200, { profile: whoIs(db, getSession(db, token)).profile });
+    }
+
+    // Your own passkeys, while the screen is yours: add one, or remove one.
+    if (path.startsWith('/api/passkeys/mine')) {
+      const me = who.profile.kind === 'member' && HAS_PIN(who.profile.role) ? getMember(db, who.profile.id) : null;
+      if (!me) return send(res, 403, { error: 'not_yours' });
+      const rp = relyingParty(req);
+      if (route === 'POST /api/passkeys/mine/options') {
+        if (!rp) return send(res, 422, { error: 'passkeys_unavailable' });
+        const { options, error } = passkeys.startRegistration(rp, me);
+        return error ? send(res, 422, { error }) : send(res, 200, options);
+      }
+      if (route === 'POST /api/passkeys/mine') {
+        if (!rp) return send(res, 422, { error: 'passkeys_unavailable' });
+        const { error } = passkeys.finishRegistration(rp, me, (await readJson(req)).credential);
+        if (error) return send(res, 422, { error });
+        audit(db, me.name, 'Added a passkey');
+        return send(res, 200, { myPasskeys: listPasskeys(db, me.id) });
+      }
+      const del = path.match(/^\/api\/passkeys\/mine\/([A-Za-z0-9_-]{16,1400})$/);
+      if (del && req.method === 'DELETE') {
+        if (!removePasskey(db, me.id, del[1])) return send(res, 404, { error: 'not_found' });
+        audit(db, me.name, 'Removed one of their passkeys');
+        return send(res, 200, { myPasskeys: listPasskeys(db, me.id) });
+      }
+      return send(res, 404, { error: 'not_found' });
+    }
+
     if (route === 'POST /api/admin') {
       const result = await checkPin(db, (await readJson(req)).pin, membersWithPin(db, ['admin']));
       if (!result.ok) return failed(result);
@@ -208,13 +274,13 @@ export function createHub({ db, weather, publicDir, allowedHosts = [] }) {
       return send(res, 201, { member, members: listMembers(db) });
     }
 
-    const m = path.match(/^\/api\/members\/(\d{1,9})(\/pin)?$/);
+    const m = path.match(/^\/api\/members\/(\d{1,9})(?:(\/pin)|(\/passkeys))?$/);
     if (m) {
       const id = Number(m[1]);
       const before = getMember(db, id);
       if (!before) return send(res, 404, { error: 'not_found' });
       let error, line;
-      if (!m[2] && req.method === 'PATCH') {
+      if (!m[2] && !m[3] && req.method === 'PATCH') {
         const body = await readJson(req);
         const result = updateMember(db, id, { name: body.name, role: body.role });
         error = result.error;
@@ -224,9 +290,14 @@ export function createHub({ db, weather, publicDir, allowedHosts = [] }) {
           line = [after.name !== before.name && `Renamed ${before.name} to ${after.name}`,
             after.role !== before.role && `Made ${after.name} ${ROLE_WORD[after.role]}`].filter(Boolean).join('. ');
         }
-      } else if (!m[2] && req.method === 'DELETE') {
+      } else if (!m[2] && !m[3] && req.method === 'DELETE') {
         error = removeMember(db, id, who.admin.id).error;
         line = `Removed ${before.name}`;
+      } else if (m[3] && req.method === 'DELETE') {
+        // Lost phone: an admin removes every passkey the member has, and the screens they signed in.
+        db.prepare('DELETE FROM passkeys WHERE member_id = ?').run(id);
+        forgetMember(db, id, token);
+        line = `Removed all of ${before.name}’s passkeys`;
       } else if (m[2] && req.method === 'PUT') {
         // The member types their own new PIN on this screen; only allowed while they have none.
         error = await setPin(db, id, (await readJson(req)).next);

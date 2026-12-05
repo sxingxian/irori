@@ -128,6 +128,7 @@
    <button type="button" data-k="0">0</button>
    <button type="button" data-k="ok" class="ok" aria-label="Done"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7"/></svg></button>
   </div>
+  <button class="pill" type="button" id="pinKey" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="12" r="3.5"/><path d="M11.5 12H21M18 12v3M15 12v2"/></svg>Use a passkey</button>
   <button class="pill" type="button" id="pinCancel">Cancel</button>
  </div>
 </div>
@@ -137,8 +138,10 @@
   <h2 id="prT">Who’s using this screen?</h2>
   <p class="meta">It goes back to Household after two minutes without a touch.</p>
   <div class="pps" id="prList"></div>
+  <div id="prKeys"></div>
   <div class="acts">
    <button class="pill" type="button" id="prPin" hidden>Change my PIN</button>
+   <button class="pill" type="button" id="prKey" hidden>Add a passkey</button>
    <button class="pill" type="button" id="signOut" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/></svg>Sign out this screen</button>
    <button class="pill" type="button" id="prClose">Close</button>
   </div>

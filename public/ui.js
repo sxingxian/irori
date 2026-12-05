@@ -26,6 +26,10 @@ export function toast(text) {
   toastTimer = setTimeout(() => t.classList.remove('on'), 3200);
 }
 
+// Whether the hub says this page's address can use passkeys (a name over HTTPS, never an IP).
+export let passkeysHere = false;
+export const setPasskeysHere = (v) => { passkeysHere = !!v; };
+
 export const MESSAGES = {
   bad_pin: 'Use 4 to 8 digits.',
   weak_pin: 'That one is easy to guess. Avoid repeats like 1111 and runs like 1234.',
@@ -38,16 +42,58 @@ export const MESSAGES = {
   pin_exists: 'They already have a PIN. Clear it first.',
   no_pin: 'They need a PIN first. An admin can set one in Settings, Members.',
   admin_required: 'Settings closed. Continue as admin again.',
+  not_admin: 'That passkey belongs to someone who is not an admin.',
+  passkeys_unavailable: 'Passkeys work on the hub’s Tailscale name, not on an IP address.',
+  too_many_passkeys: 'Up to 10 passkeys each. Remove an old one first.',
+  passkey_exists: 'That passkey is already added.',
+  passkey_refused: 'The passkey did not check out. Try again.',
 };
+
+export const PASSKEY = Symbol('passkey');
+
+/* ---------- passkeys: the browser's WebAuthn calls, with base64url on the wire */
+const toBuf = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)).buffer;
+const toB64 = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+export const passkeysWork = () => !!window.PublicKeyCredential && window.isSecureContext;
+
+// Asks the hub for a challenge, lets the person use their passkey, and returns the credential to send.
+export async function getPasskey() {
+  const o = await api('POST', '/api/passkeys/options');
+  if (o.status !== 200) return null;
+  try {
+    const c = await navigator.credentials.get({ publicKey: { ...o, challenge: toBuf(o.challenge) } });
+    const r = c.response;
+    return { id: c.id, type: c.type, response: { clientDataJSON: toB64(r.clientDataJSON), authenticatorData: toB64(r.authenticatorData), signature: toB64(r.signature) } };
+  } catch { return null; }
+}
+
+export async function makePasskey() {
+  const o = await api('POST', '/api/passkeys/mine/options');
+  if (o.status !== 200) { toast(MESSAGES[o.error] ?? 'That did not work. Try again.'); return null; }
+  try {
+    const c = await navigator.credentials.create({ publicKey: {
+      ...o, challenge: toBuf(o.challenge), user: { ...o.user, id: toBuf(o.user.id) },
+      excludeCredentials: o.excludeCredentials.map((x) => ({ ...x, id: toBuf(x.id) })),
+    } });
+    return { id: c.id, type: c.type, response: { clientDataJSON: toB64(c.response.clientDataJSON), attestationObject: toB64(c.response.attestationObject) } };
+  } catch { return null; }
+}
 
 // Runs a PIN prompt against the hub until it works, is cancelled, or the keypad pauses.
 // send(pin) returns the hub's answer; resolves with it on success, or null when cancelled.
-export async function askPin(title, note, send) {
-  pad.open({ cancellable: true });
+// withKey(credential), when given, offers "Use a passkey" and sends the passkey there instead.
+export async function askPin(title, note, send, withKey) {
+  pad.open({ cancellable: true, passkey: !!withKey && passkeysWork() && passkeysHere });
   for (;;) {
     const pin = await pad.ask(title, note);
     if (pin === null) { pad.close(); return null; }
-    const r = await send(pin);
+    let r;
+    if (pin === PASSKEY) {
+      const cred = await getPasskey();
+      if (!cred) { pad.say('The passkey was not used. Try again, or use the PIN.', true); continue; }
+      r = await withKey(cred);
+      if (r.status === 401) { pad.say('That passkey is not known here. Use the PIN.', true); continue; }
+    } else r = await send(pin);
     if (r.status >= 200 && r.status < 300) { pad.close(); return r; }
     if (r.error === 'locked') await pad.lock(r.retryAfter);
     else if (r.error === 'wrong_pin') pad.say(wrongPin(r), true);
@@ -100,10 +146,13 @@ export const pad = (() => {
     else if (e.key === 'Escape' && !$('#pinCancel').hidden) $('#pinCancel').click();
   });
   $('#pinCancel').addEventListener('click', () => { const r = resolve; resolve = null; digits = ''; r?.(null); });
+  $('#pinKey').addEventListener('click', () => { const r = resolve; resolve = null; digits = ''; r?.(PASSKEY); });
 
   return {
-    open({ cancellable }) {
+    // passkey: show "Use a passkey"; pressing it resolves ask() with PASSKEY instead of digits.
+    open({ cancellable, passkey = false }) {
       $('#pinCancel').hidden = !cancellable;
+      $('#pinKey').hidden = !passkey;
       $('#app').inert = true;
       sheet.hidden = false;
       digits = ''; say(''); draw();

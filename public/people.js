@@ -1,6 +1,6 @@
 // Who is using this screen, the admin gate on Settings, and Settings, Members.
 // The hub decides every permission; this page only shows what the hub allows.
-import { $, api, esc, pad, toast, wrongPin, MESSAGES, askPin, askNewPin } from './ui.js';
+import { $, api, esc, pad, toast, wrongPin, MESSAGES, askPin, askNewPin, makePasskey, passkeysWork, setPasskeysHere, passkeysHere } from './ui.js';
 
 const ROLE = { admin: 'Admin', adult: 'Adult', child: 'Child' };
 const ROLE_NOTE = {
@@ -9,6 +9,7 @@ const ROLE_NOTE = {
   child: 'No settings. Switches with a tap, no PIN.',
 };
 const IDLE_MS = 2 * 60_000;
+const dayFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 
 let me, onChange, stab = 'members', selected = null;
 
@@ -19,6 +20,7 @@ async function refresh() {
   const r = await api('GET', '/api/me');
   if (!r.signedIn) return location.reload();
   me = r;
+  setPasskeysHere(me.passkeysHere);
   render();
 }
 
@@ -35,7 +37,7 @@ function render() {
 
 function pinWord(m) {
   if (m.role === 'child') return 'Switches with a tap';
-  return m.pin === 'set' ? 'Asks for their PIN' : 'No PIN yet. An admin sets one in Settings';
+  return m.pin === 'set' ? (m.passkeys ? 'Asks for their PIN or passkey' : 'Asks for their PIN') : 'No PIN yet. An admin sets one in Settings';
 }
 
 function renderProfiles() {
@@ -48,7 +50,12 @@ function renderProfiles() {
     row('guest', 'G', 'Guest', 'The clock only', cur.kind === 'guest'),
   ].join('');
   // Only someone who could sign the screen back in may sign it out.
-  $('#prPin').hidden = $('#signOut').hidden = !(cur.kind === 'member' && cur.role !== 'child');
+  const own = cur.kind === 'member' && cur.role !== 'child';
+  $('#prPin').hidden = $('#signOut').hidden = !own;
+  $('#prKey').hidden = !(own && passkeysHere && passkeysWork());
+  const keys = own ? me.myPasskeys ?? [] : [];
+  $('#prKeys').innerHTML = keys.length ? `<h3>Your passkeys</h3><div class="pps">${keys.map((k) =>
+    `<div class="r"><div class="txt">Passkey added ${esc(dayFmt.format(k.createdAt))}<small>${k.lastUsed ? `Last used ${esc(dayFmt.format(k.lastUsed))}` : 'Not used yet'}</small></div><button class="pill" type="button" data-rmkey="${esc(k.id)}" aria-label="Remove this passkey">Remove</button></div>`).join('')}</div>` : '';
 }
 
 function openProfiles() {
@@ -63,8 +70,10 @@ async function switchTo(key) {
   const m = me.members.find((x) => x.id === to);
   closeProfiles();
   if (m && m.role !== 'child') {
-    const r = await askPin(`${m.name}’s PIN`, '', (pin) => api('POST', '/api/profile', { to, pin }));
+    const r = await askPin(`${m.name}’s PIN`, '', (pin) => api('POST', '/api/profile', { to, pin }),
+      (credential) => api('POST', '/api/passkeys/use', { credential, purpose: 'profile' }));
     if (!r) return;
+    if (r.profile && r.profile.id !== m.id) toast(`That was ${r.profile.name}’s passkey, so the screen is theirs now.`);
   } else {
     const r = await api('POST', '/api/profile', { to });
     if (r.status !== 200) return toast(MESSAGES[r.error] ?? 'That did not work. Try again.');
@@ -89,6 +98,16 @@ async function changeOwnPin() {
     else if (r.error === 'locked') { await pad.lock(r.retryAfter); current = await pad.ask(`${p.name}’s current PIN`); }
     else pad.say(MESSAGES[r.error] ?? 'That did not work. Try again.', true);
   }
+}
+
+async function addPasskey() {
+  const credential = await makePasskey();
+  if (!credential) return;
+  const r = await api('POST', '/api/passkeys/mine', { credential });
+  if (r.status !== 200) return toast(MESSAGES[r.error] ?? 'That did not work. Try again.');
+  me.myPasskeys = r.myPasskeys;
+  renderProfiles();
+  toast('Passkey added. Next time, use it instead of your PIN.');
 }
 
 /* ---------- back to Household after two minutes without a touch */
@@ -137,7 +156,8 @@ async function loadAudit() {
 }
 
 async function unlock() {
-  const r = await askPin('An admin’s PIN', 'To open Settings.', (pin) => api('POST', '/api/admin', { pin }));
+  const r = await askPin('An admin’s PIN', 'To open Settings.', (pin) => api('POST', '/api/admin', { pin }),
+    (credential) => api('POST', '/api/passkeys/use', { credential, purpose: 'admin' }));
   if (r) await refresh();
 }
 
@@ -173,6 +193,8 @@ function renderMembers() {
    <p class="meta" id="mRoleNote">${ROLE_NOTE[m.role]}</p>
    <h3>PIN</h3>
    <div class="r"><div class="txt">${esc(pinStatus(m))}<small>${m.role === 'child' ? 'No PIN needed.' : 'They type it themselves on this screen. Clearing it signs out the screens it signed in.'}</small></div>${pinActs ? `<div class="acts tight">${pinActs}</div>` : ''}</div>
+   ${m.role === 'child' ? '' : `<h3>Passkeys</h3>
+   <div class="r"><div class="txt">${m.passkeys ? `${m.passkeys} passkey${m.passkeys === 1 ? '' : 's'}` : 'None yet'}<small>${m.passkeys ? 'Lost a phone? Remove them all; it also signs out the screens they signed in.' : 'They add their own from their name in the menu, on the hub’s Tailscale name.'}</small></div>${m.passkeys ? '<div class="acts tight"><button class="pill" type="button" data-m="dropKeys">Remove all</button></div>' : ''}</div>`}
    <div class="acts">
     <button class="pill solid" type="button" data-m="save">Save</button>
     ${m.role !== 'admin' ? `<button class="pill" type="button" data-m="remove">Remove ${esc(m.name)}</button>` : ''}
@@ -199,6 +221,9 @@ async function memberAction(act) {
     }
     r = await adminCall('DELETE', `/api/members/${m.id}`);
     if (r.status === 200) toast(`${m.name} removed. Screens they signed in are signed out.`);
+  } else if (act === 'dropKeys') {
+    r = await adminCall('DELETE', `/api/members/${m.id}/passkeys`);
+    if (r.status === 200) toast(`${m.name}’s passkeys removed.`);
   } else if (act === 'clearPin') {
     r = await adminCall('DELETE', `/api/members/${m.id}/pin`);
     if (r.status === 200) toast(`${m.name}’s PIN cleared.`);
@@ -253,12 +278,23 @@ const pressIn = (group, e, key) => {
 
 export function startPeople(first, changed) {
   me = first;
+  setPasskeysHere(me.passkeysHere);
   onChange = changed;
 
   $('#prof').addEventListener('click', openProfiles);
   $('#prClose').addEventListener('click', closeProfiles);
   $('#prList').addEventListener('click', (e) => { const k = e.target.closest('[data-to]')?.dataset.to; if (k) switchTo(k); });
   $('#prPin').addEventListener('click', changeOwnPin);
+  $('#prKey').addEventListener('click', addPasskey);
+  $('#prKeys').addEventListener('click', async (e) => {
+    const id = e.target.closest('[data-rmkey]')?.dataset.rmkey;
+    if (!id) return;
+    const r = await api('DELETE', `/api/passkeys/mine/${encodeURIComponent(id)}`);
+    if (r.status !== 200) return toast(MESSAGES[r.error] ?? 'That did not work. Try again.');
+    me.myPasskeys = r.myPasskeys;
+    renderProfiles();
+    toast('Passkey removed. Also delete it from your phone or password manager.');
+  });
 
   $('#setUnlock').addEventListener('click', unlock);
   $('#stabs').addEventListener('click', (e) => { const t = pressIn($('#stabs'), e, 'st'); if (t) { stab = t; pages = [0]; renderSettings(); } });
