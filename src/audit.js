@@ -7,12 +7,13 @@ export function audit(db, who, what, now = Date.now()) {
   db.prepare('INSERT INTO audit (at, who, what) VALUES (?, ?, ?)').run(now, who, what);
 }
 
-// Newest first, PAGE at a time; `before` is the id of the last entry already shown.
-export function auditPage(db, before) {
-  const rows = Number.isSafeInteger(before) && before > 0
-    ? db.prepare('SELECT id, at, who, what FROM audit WHERE id < ? ORDER BY id DESC LIMIT ?').all(before, PAGE + 1)
-    : db.prepare('SELECT id, at, who, what FROM audit ORDER BY id DESC LIMIT ?').all(PAGE + 1);
-  return { entries: rows.slice(0, PAGE), more: rows.length > PAGE };
+// Newest first, PAGE at a time, with the total so a screen can say "1–8 of 23".
+export function auditPage(db, page = 0) {
+  const total = db.prepare('SELECT COUNT(*) AS n FROM audit').get().n;
+  const last = Math.max(0, Math.ceil(total / PAGE) - 1);
+  const p = Number.isSafeInteger(page) && page > 0 ? Math.min(page, last) : 0;
+  const entries = db.prepare('SELECT id, at, who, what FROM audit ORDER BY id DESC LIMIT ? OFFSET ?').all(PAGE, p * PAGE);
+  return { entries, page: p, size: PAGE, total };
 }
 
 // Run at start and once a day. The table's trigger refuses anything younger, whatever calls it.

@@ -1,6 +1,6 @@
 import { startWeather } from './weather.js';
 import { startPeople } from './people.js';
-import { $, api, pad, toast, wrongPin, MESSAGES, askNewPin, PASSKEY, getPasskey, passkeysWork, setPasskeysHere } from './ui.js';
+import { $, api, pad, toast, wrongPin, MESSAGES, askNewPin, PASSKEY, getPasskey, passkeysWork, setPasskeysHere, showHomeName } from './ui.js';
 
 const SETUP_PIN = '8888';
 
@@ -81,6 +81,7 @@ $('#lite').addEventListener('click', () => { localStorage.setItem('irori.lite', 
 addEventListener('hashchange', route);
 
 let me = await api('GET', '/api/me');
+if (me.homeName) showHomeName(me.homeName);
 if (!me.signedIn) {
   await signIn(me.passkeysHere && passkeysWork());
   me = await api('GET', '/api/me');

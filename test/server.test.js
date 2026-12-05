@@ -71,7 +71,7 @@ const call = async (method, path, body, cookie) => { const r = await json(method
 let adminCookie;
 
 test('full first-run flow: 8888, forced change, new PIN', async () => {
-  assert.deepEqual(await (await fetch(base + '/api/me')).json(), { signedIn: false, passkeysHere: false });
+  assert.deepEqual(await (await fetch(base + '/api/me')).json(), { signedIn: false, passkeysHere: false, homeName: 'irori' });
   assert.equal((await fetch(base + '/api/anything')).status, 401);
   assert.equal((await fetch(base + '/api/weather')).status, 401, 'weather needs sign-in');
 
@@ -179,7 +179,7 @@ test('the audit log records what people did, and only admins can read it', async
   await call('POST', '/api/admin', { pin: '4719' }, cookie);
   const page = await get('/api/audit', cookie);
   assert.equal(page.entries.length, 8);
-  assert.equal(page.more, true);
+  assert.ok(page.total > 8);
   assert.equal(page.entries[0].what, 'Opened admin settings');
 });
 
@@ -210,6 +210,17 @@ test('the recovery key is for admins only, and viewing it is logged', async () =
   assert.equal(db.prepare('SELECT what FROM audit ORDER BY id DESC LIMIT 1').get().what, 'Viewed the recovery key');
   await call('POST', '/api/profile', { to: 'household' }, cookie);
   assert.equal((await call('POST', '/api/vault/recovery', {}, cookie)).error, 'admin_required');
+});
+
+test('admins name the home, 1 to 6 characters', async () => {
+  const cookie = adminCookie;
+  assert.equal((await get('/api/me', cookie)).homeName, 'irori');
+  assert.equal((await call('PUT', '/api/home', { name: 'Tan' }, cookie)).error, 'admin_required');
+  await call('POST', '/api/admin', { pin: '4719' }, cookie);
+  for (const name of ['', '   ', 'Sevenxx', 'a‮b', 42]) assert.equal((await call('PUT', '/api/home', { name }, cookie)).error, 'bad_home_name', String(name));
+  assert.equal((await call('PUT', '/api/home', { name: ' Café🏠 ' }, cookie)).homeName, 'Café🏠', 'an emoji counts as one');
+  assert.equal((await (await fetch(base + '/api/me')).json()).homeName, 'Café🏠', 'the sign-in sheet shows it too');
+  await call('PUT', '/api/home', { name: 'irori' }, cookie);
 });
 
 test('changing your own PIN needs the current one and signs out its other screens', async () => {

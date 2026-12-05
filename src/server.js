@@ -6,6 +6,7 @@ import {
   checkPin, createSession, MAX_TRIES, listScreens, makeKiosk, screenLabel, signOutScreen, deleteSession, forgetMember, getSession, setProfile, setupPending, touch, unlockAdmin, whoIs, SESSION_MS,
 } from './auth.js';
 import { audit, auditPage } from './audit.js';
+import { getSetting, setSetting } from './db.js';
 import { createPasskeys, listPasskeys, relyingParty, removePasskey } from './passkeys.js';
 import { addMember, clearPin, getMember, listMembers, membersWithPin, removeMember, setPin, updateMember, HAS_PIN } from './members.js';
 
@@ -92,12 +93,23 @@ async function serveStatic(req, res, publicDir) {
 // shortcut: a phone at home using the Tailscale name counts as outside too; that only means a passkey for Settings.
 export const fromOutside = (req) => /\.ts\.net(:\d+)?$/i.test(req.headers.host ?? '');
 
+// 1 to 6 characters as people count them (an emoji or accented letter is one), no control characters.
+const seg = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+export function homeNameProblem(name) {
+  if (typeof name !== 'string') return { error: 'bad_home_name' };
+  const value = name.trim();
+  const count = [...seg.segment(value)].length;
+  if (!count || count > 6 || /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(value)) return { error: 'bad_home_name' };
+  return { value };
+}
+
 const ROLE_WORD = { admin: 'an Admin', adult: 'an Adult', child: 'a Child' };
 const actorOf = (w) => w.admin?.name ?? (w.profile.kind === 'member' ? w.profile.name : w.profile.kind === 'guest' ? 'Guest' : 'Household');
 
 export function createHub({ db, weather, vault, publicDir, allowedHosts = [] }) {
   publicDir = resolve(publicDir);
   const passkeys = createPasskeys(db);
+  const homeName = () => getSetting(db, 'home_name') ?? 'irori';
 
   async function api(req, res, path, query) {
     const token = readCookie(req);
@@ -112,13 +124,13 @@ export function createHub({ db, weather, vault, publicDir, allowedHosts = [] }) 
     };
 
     if (route === 'GET /api/me') {
-      if (!session) return send(res, 200, { signedIn: false, passkeysHere: !!relyingParty(req) });
+      if (!session) return send(res, 200, { signedIn: false, passkeysHere: !!relyingParty(req), homeName: homeName() });
       const { profile, admin } = whoIs(db, session);
       const setup = setupPending(db) ? db.prepare('SELECT id FROM members WHERE pin_is_default = 1 ORDER BY id LIMIT 1').get().id : null;
       const mine = profile.kind === 'member' && HAS_PIN(profile.role) ? listPasskeys(db, profile.id) : null;
       return send(res, 200, {
         signedIn: true, mustChangePin: setup !== null, setupMemberId: setup, profile, admin: !!admin, members: listMembers(db),
-        passkeysHere: !!relyingParty(req), myPasskeys: mine, outside: fromOutside(req),
+        passkeysHere: !!relyingParty(req), myPasskeys: mine, outside: fromOutside(req), homeName: homeName(),
       });
     }
 
@@ -276,6 +288,15 @@ export function createHub({ db, weather, vault, publicDir, allowedHosts = [] }) 
       return send(res, 200, { screens: listScreens(db), current: currentId() });
     }
 
+    // The name at the top of every screen. Short, so it fits the menu on a phone.
+    if (route === 'PUT /api/home') {
+      const name = homeNameProblem((await readJson(req)).name);
+      if (name.error) return send(res, 422, { error: name.error });
+      setSetting(db, 'home_name', name.value);
+      audit(db, by, `Named the home ${name.value}`);
+      return send(res, 200, { homeName: name.value });
+    }
+
     if (route === 'GET /api/vault') return send(res, 200, { locked: vault.locked });
 
     // The recovery key restores saved keys after a disk dies. Shown only to an admin, on request, and logged.
@@ -285,7 +306,7 @@ export function createHub({ db, weather, vault, publicDir, allowedHosts = [] }) 
       return send(res, 200, { recoveryKey: vault.recoveryKey() });
     }
 
-    if (route === 'GET /api/audit') return send(res, 200, auditPage(db, Number(query.get('before'))));
+    if (route === 'GET /api/audit') return send(res, 200, auditPage(db, Number(query.get('page'))));
 
     if (route === 'GET /api/weather/places') {
       const q = (query.get('q') ?? '').trim();

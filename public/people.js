@@ -1,6 +1,6 @@
 // Who is using this screen, the admin gate on Settings, and Settings, Members.
 // The hub decides every permission; this page only shows what the hub allows.
-import { $, api, esc, pad, toast, wrongPin, MESSAGES, askPin, askNewPin, makePasskey, getPasskey, passkeysWork, setPasskeysHere, passkeysHere } from './ui.js';
+import { $, api, esc, pad, toast, wrongPin, MESSAGES, askPin, askNewPin, makePasskey, getPasskey, passkeysWork, setPasskeysHere, passkeysHere, drawPager, showHomeName } from './ui.js';
 
 const ROLE = { admin: 'Admin', adult: 'Adult', child: 'Child' };
 const ROLE_NOTE = {
@@ -26,6 +26,8 @@ async function refresh() {
 
 function render() {
   const p = me.profile;
+  showHomeName(me.homeName);
+  if (document.activeElement !== $('#homeName')) $('#homeName').value = me.homeName;
   $('#profAv').innerHTML = p.kind === 'member' ? initial(p.name) : p.kind === 'guest' ? 'G' : 'H';
   $('#profName').textContent = p.kind === 'member' ? p.name : p.kind === 'guest' ? 'Guest' : 'Household';
   onChange(p);
@@ -155,13 +157,19 @@ function seen(t) {
   return min < 2 ? 'active now' : min < 60 ? `${min} min ago` : seenFmt.format(t);
 }
 
+const SCREENS_PAGE = 4;
+let screenPg = 0, lastScreens = null;
 function drawScreens(r) {
   if (r.status !== 200) return;
-  $('#screenList').innerHTML = r.screens.map((x) => {
+  lastScreens = r;
+  const pages = Math.max(1, Math.ceil(r.screens.length / SCREENS_PAGE));
+  screenPg = Math.min(screenPg, pages - 1);
+  $('#screenList').innerHTML = r.screens.slice(screenPg * SCREENS_PAGE, (screenPg + 1) * SCREENS_PAGE).map((x) => {
     const here = x.id === r.current;
     const how = x.kind === 'kiosk' ? 'Paired as the kiosk' : x.how === 'passkey' ? `Passkey · ${x.signedBy}` : `PIN · ${x.signedBy}`;
     return `<div class="r"><div class="txt">${esc(x.label)}${here ? ' · this screen' : ''}<small>${esc(how)} · ${esc(seen(x.lastSeen))}</small></div>${here ? '' : `<button class="pill" type="button" data-so="${x.id}">Sign out</button>`}</div>`;
   }).join('');
+  drawPager($('#screenPager'), { page: screenPg, size: SCREENS_PAGE, total: r.screens.length }, 'screens');
   $('#kioskSw').setAttribute('aria-checked', r.screens.some((x) => x.id === r.current && x.kind === 'kiosk'));
 }
 const loadScreens = async () => drawScreens(await adminCall('GET', '/api/screens'));
@@ -169,18 +177,16 @@ const loadScreens = async () => drawScreens(await adminCall('GET', '/api/screens
 /* ---------- Settings, Security: the audit log, eight entries a page */
 
 const whenFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
-let pages = [0]; // cursors of the pages seen, so Newer can step back
+let auditPg = 0;
 
 async function loadAudit() {
-  const r = await adminCall('GET', `/api/audit${pages.at(-1) ? `?before=${pages.at(-1)}` : ''}`);
+  const r = await adminCall('GET', `/api/audit?page=${auditPg}`);
   if (r.status !== 200) return;
+  auditPg = r.page;
   $('#auditList').innerHTML = r.entries.length
     ? r.entries.map((e) => `<div class="r"><span class="tag num">${esc(whenFmt.format(e.at))}</span><div class="txt">${esc(e.who)}<small>${esc(e.what)}</small></div></div>`).join('')
     : '<p class="empty">Nothing yet.</p>';
-  $('#auditPager [data-pg=newer]').disabled = pages.length === 1;
-  $('#auditPager [data-pg=older]').disabled = !r.more;
-  $('#auditPager').hidden = pages.length === 1 && !r.more;
-  $('#auditPager').dataset.last = r.entries.at(-1)?.id ?? '';
+  drawPager($('#auditPager'), r);
 }
 
 async function unlock() {
@@ -333,7 +339,7 @@ export function startPeople(first, changed) {
   });
 
   $('#setUnlock').addEventListener('click', unlock);
-  $('#stabs').addEventListener('click', (e) => { const t = pressIn($('#stabs'), e, 'st'); if (t) { stab = t; pages = [0]; renderSettings(); } });
+  $('#stabs').addEventListener('click', (e) => { const t = pressIn($('#stabs'), e, 'st'); if (t) { stab = t; auditPg = 0; screenPg = 0; renderSettings(); } });
   $('#memList').addEventListener('click', (e) => { const id = e.target.closest('[data-sm]')?.dataset.sm; if (id) { selected = Number(id); renderMembers(); } });
   $('#memDetail').addEventListener('click', (e) => {
     const role = pressIn($('#memDetail'), e, 'role');
@@ -343,11 +349,12 @@ export function startPeople(first, changed) {
   });
 
   $('#auditPager').addEventListener('click', (e) => {
-    const pg = e.target.closest('[data-pg]')?.dataset.pg;
-    if (pg === 'older') pages.push(Number($('#auditPager').dataset.last));
-    else if (pg === 'newer' && pages.length > 1) pages.pop();
-    else return;
-    loadAudit();
+    const d = Number(e.target.closest('[data-pg]:not(:disabled)')?.dataset.pg);
+    if (d) { auditPg = Math.max(0, auditPg + d); loadAudit(); }
+  });
+  $('#screenPager').addEventListener('click', (e) => {
+    const d = Number(e.target.closest('[data-pg]:not(:disabled)')?.dataset.pg);
+    if (d) { screenPg = Math.max(0, screenPg + d); drawScreens(lastScreens); }
   });
   $('#screenList').addEventListener('click', async (e) => {
     const id = e.target.closest('[data-so]')?.dataset.so;
@@ -373,6 +380,17 @@ export function startPeople(first, changed) {
     loadAudit();
     clearTimeout(hideKey);
     hideKey = setTimeout(() => { $('#vaultTxt').innerHTML = 'Hidden<small>Showing it is written to the audit log.</small>'; $('#vaultShow').hidden = false; }, 60_000);
+  });
+  const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  $('#homeForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = $('#homeName').value.trim();
+    if ([...graphemes.segment(name)].length > 6) return toast(MESSAGES.bad_home_name);
+    const r = await adminCall('PUT', '/api/home', { name });
+    if (r.status !== 200) return toast(MESSAGES[r.error] ?? 'That did not save. Try again.');
+    me.homeName = r.homeName;
+    render();
+    toast(`Every screen now shows ${r.homeName}.`);
   });
   $('#addMember').addEventListener('click', openAdd);
   $('#addCancel').addEventListener('click', closeAdd);

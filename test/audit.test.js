@@ -15,14 +15,15 @@ test('entries can never be changed, and only deleted after a year', () => {
   assert.deepEqual(db.prepare('SELECT what FROM audit').all().map((r) => r.what), ['Opened admin settings']);
 });
 
-test('pages run newest first, eight at a time', () => {
+test('pages run newest first, eight at a time, with a total', () => {
   const db = openDb(':memory:');
   for (let i = 1; i <= 10; i++) audit(db, 'Alex', `Step ${i}`, i);
   const first = auditPage(db);
   assert.deepEqual(first.entries.map((e) => e.what), ['Step 10', 'Step 9', 'Step 8', 'Step 7', 'Step 6', 'Step 5', 'Step 4', 'Step 3']);
-  assert.equal(first.more, true);
-  const next = auditPage(db, first.entries.at(-1).id);
+  assert.deepEqual([first.page, first.size, first.total], [0, 8, 10]);
+  const next = auditPage(db, 1);
   assert.deepEqual(next.entries.map((e) => e.what), ['Step 2', 'Step 1']);
-  assert.equal(next.more, false);
-  assert.equal(auditPage(db, NaN).entries.length, 8, 'a bad cursor starts from the top');
+  assert.equal(auditPage(db, 99).page, 1, 'past the end shows the last page');
+  assert.equal(auditPage(db, NaN).page, 0, 'a bad page starts from the top');
+  assert.deepEqual(auditPage(openDb(':memory:')), { entries: [], page: 0, size: 8, total: 0 });
 });

@@ -17,7 +17,7 @@
 
 <div class="app" id="app" hidden>
  <aside class="rail gl" aria-label="Screens">
-  <div class="mark">irori</div>
+  <div class="mark" data-home>irori</div>
   <nav>
    <a href="#now" data-view="now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg>Now</a>
    <a href="#settings" data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></svg>Settings</a>
@@ -80,8 +80,13 @@
 
     <section class="gl pad st" data-panel="display" aria-labelledby="dispT">
      <h2 id="dispT">Display</h2>
-     <p class="meta">Saved on this screen only.</p>
-     <h3>Appearance</h3>
+     <label class="lbl" for="homeName">Name at the top of every screen</label>
+     <form class="find" id="homeForm">
+      <input class="f" id="homeName" maxlength="24" autocomplete="off" required aria-describedby="homeNote">
+      <button class="pill" type="submit">Save</button>
+     </form>
+     <p class="meta" id="homeNote">Up to 6 characters, for every screen in the home.</p>
+     <h3>Appearance <span class="mute">· this screen only</span></h3>
      <div class="tabs" role="group" aria-label="Appearance" id="theme">
       <button class="pill" type="button" data-theme="auto">Auto</button>
       <button class="pill" type="button" data-theme="light">Light</button>
@@ -98,6 +103,7 @@
       <div>
        <h2>Signed-in screens</h2>
        <div class="rows" id="screenList"></div>
+       <nav class="pager" id="screenPager" aria-label="Signed-in screens pages"></nav>
        <div class="r">
         <div class="txt">This screen is the kiosk<small>It stays signed in when the PIN that signed it in changes. Turn on for the always-on screen at home.</small></div>
         <button class="switch" type="button" role="switch" aria-checked="false" aria-label="This screen is the kiosk" id="kioskSw"></button>
@@ -112,7 +118,7 @@
       <div>
        <h2>Audit log</h2>
        <div class="rows" id="auditList" aria-live="polite"></div>
-       <div class="acts" id="auditPager"><button class="pill" type="button" data-pg="newer">Newer</button><button class="pill" type="button" data-pg="older">Older</button></div>
+       <nav class="pager" id="auditPager" aria-label="Audit log pages"></nav>
        <p class="meta">Kept for a year. Nobody can edit or delete entries, including admins.</p>
       </div>
      </div>
@@ -124,7 +130,7 @@
 
 <div class="ov" id="pin" role="dialog" aria-modal="true" aria-labelledby="pinTitle" hidden>
  <div class="sheet gl pinsheet" tabindex="-1">
-  <div class="mark" aria-hidden="true">irori</div>
+  <div class="mark" aria-hidden="true" data-home>irori</div>
   <h2 id="pinTitle">Enter PIN</h2>
   <p class="meta" id="pinNote"></p>
   <div class="dots" id="dots" aria-hidden="true"></div>

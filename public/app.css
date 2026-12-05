@@ -168,3 +168,7 @@ main{padding:28px clamp(18px,3vw,44px) 140px;max-width:1360px;width:100%}
 #screenList{display:grid;gap:4px;margin-top:14px}#screenList .r{margin-top:0}
 .h2gap{margin-top:32px}
 .rk{display:block;font:500 15px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.04em;word-spacing:.2em;user-select:all}
+/* the one pager, as in the mockup */
+.pager{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px}
+.pager span{font-size:13px;color:var(--mute)}
+.pill.ib{width:44px;padding:0}.pager .pill:disabled{opacity:.35;pointer-events:none}
