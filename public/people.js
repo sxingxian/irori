@@ -135,7 +135,12 @@ function renderSettings() {
     : 'Confirm it’s you with an admin’s PIN or passkey. Settings close again when the screen goes back to Household.';
   $('#setUnlock').textContent = me.outside ? 'Use a passkey' : 'Continue as admin';
   $('#setOpen').hidden = !me.admin;
-  if (!me.admin) return;
+  if (!me.admin) {
+    // Nothing secret stays on the page once Settings close.
+    $('#vaultTxt').innerHTML = 'Hidden<small>Showing it is written to the audit log.</small>';
+    $('#vaultShow').hidden = false;
+    return;
+  }
   for (const b of document.querySelectorAll('#stabs [data-st]')) b.setAttribute('aria-pressed', b.dataset.st === stab);
   for (const p of document.querySelectorAll('#setOpen [data-panel]')) p.hidden = p.dataset.panel !== stab;
   renderMembers();
@@ -358,6 +363,16 @@ export function startPeople(first, changed) {
     drawScreens(r);
     loadAudit();
     if (r.status === 200) toast(on ? 'This screen is now the kiosk.' : 'This screen is an ordinary screen again.');
+  });
+  let hideKey;
+  $('#vaultShow').addEventListener('click', async () => {
+    const r = await adminCall('POST', '/api/vault/recovery');
+    if (r.status !== 200) return toast(r.error === 'vault_locked' ? 'The vault is locked: the key file is missing. Put the recovery key back on the hub.' : MESSAGES[r.error] ?? 'That did not work. Try again.');
+    $('#vaultTxt').innerHTML = `<code class="rk">${esc(r.recoveryKey)}</code><small>Hidden again in one minute.</small>`;
+    $('#vaultShow').hidden = true;
+    loadAudit();
+    clearTimeout(hideKey);
+    hideKey = setTimeout(() => { $('#vaultTxt').innerHTML = 'Hidden<small>Showing it is written to the audit log.</small>'; $('#vaultShow').hidden = false; }, 60_000);
   });
   $('#addMember').addEventListener('click', openAdd);
   $('#addCancel').addEventListener('click', closeAdd);

@@ -167,3 +167,4 @@ main{padding:28px clamp(18px,3vw,44px) 140px;max-width:1360px;width:100%}
 #pinKey{margin-top:18px;width:100%}#pinKey:not([hidden])+#pinCancel{margin-top:8px}
 #screenList{display:grid;gap:4px;margin-top:14px}#screenList .r{margin-top:0}
 .h2gap{margin-top:32px}
+.rk{display:block;font:500 15px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.04em;word-spacing:.2em;user-select:all}

@@ -6,6 +6,8 @@ import { openDb } from '../src/db.js';
 import { ensureSetup } from '../src/auth.js';
 import { createHub } from '../src/server.js';
 import { createWeather } from '../src/weather.js';
+import { createVault } from '../src/vault.js';
+import { randomBytes } from 'node:crypto';
 import { createAuthenticator } from './authenticator.js';
 
 const HOST = 'hub.tail1.ts.net';
@@ -14,7 +16,7 @@ let server, db;
 before(async () => {
   db = openDb(':memory:');
   await ensureSetup(db);
-  server = createHub({ db, weather: createWeather(db, async () => { throw new Error('offline'); }), publicDir: fileURLToPath(new URL('../public', import.meta.url)) });
+  server = createHub({ db, vault: createVault(db, randomBytes(32)), weather: createWeather(db, async () => { throw new Error('offline'); }), publicDir: fileURLToPath(new URL('../public', import.meta.url)) });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
 });
 after(() => server.close());

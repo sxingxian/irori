@@ -95,7 +95,7 @@ export const fromOutside = (req) => /\.ts\.net(:\d+)?$/i.test(req.headers.host ?
 const ROLE_WORD = { admin: 'an Admin', adult: 'an Adult', child: 'a Child' };
 const actorOf = (w) => w.admin?.name ?? (w.profile.kind === 'member' ? w.profile.name : w.profile.kind === 'guest' ? 'Guest' : 'Household');
 
-export function createHub({ db, weather, publicDir, allowedHosts = [] }) {
+export function createHub({ db, weather, vault, publicDir, allowedHosts = [] }) {
   publicDir = resolve(publicDir);
   const passkeys = createPasskeys(db);
 
@@ -274,6 +274,15 @@ export function createHub({ db, weather, publicDir, allowedHosts = [] }) {
       signOutScreen(db, target.id);
       audit(db, by, `Signed out ${target.kind === 'kiosk' ? 'the kiosk' : target.label}`);
       return send(res, 200, { screens: listScreens(db), current: currentId() });
+    }
+
+    if (route === 'GET /api/vault') return send(res, 200, { locked: vault.locked });
+
+    // The recovery key restores saved keys after a disk dies. Shown only to an admin, on request, and logged.
+    if (route === 'POST /api/vault/recovery') {
+      if (vault.locked) return send(res, 503, { error: 'vault_locked' });
+      audit(db, by, 'Viewed the recovery key');
+      return send(res, 200, { recoveryKey: vault.recoveryKey() });
     }
 
     if (route === 'GET /api/audit') return send(res, 200, auditPage(db, Number(query.get('before'))));

@@ -102,6 +102,9 @@
         <div class="txt">This screen is the kiosk<small>It stays signed in when the PIN that signed it in changes. Turn on for the always-on screen at home.</small></div>
         <button class="switch" type="button" role="switch" aria-checked="false" aria-label="This screen is the kiosk" id="kioskSw"></button>
        </div>
+       <h2 class="h2gap">Recovery key</h2>
+       <p class="meta">Every saved key (Home Assistant, calendars, AI, email) is encrypted with this home’s own key. If the hub’s disk dies, a backup needs the recovery key to open them. Write it down and keep it away from the hub.</p>
+       <div class="r" id="vaultRow"><div class="txt" id="vaultTxt">Hidden<small>Showing it is written to the audit log.</small></div><button class="pill" type="button" id="vaultShow">Show</button></div>
        <h2 class="h2gap">Keypads</h2>
        <p class="meta">Each admin and adult has their own PIN; children switch with a tap. Five wrong tries on any keypad pause every keypad for 30 seconds, doubling each time, up to 15 minutes.</p>
        <p class="meta">People change their own PIN, or sign this screen out, from their name in the menu.</p>
