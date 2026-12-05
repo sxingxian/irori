@@ -213,24 +213,6 @@ export function createHub({ db, weather, publicDir, allowedHosts = [] }) {
       return send(res, 200, { members: listMembers(db) });
     }
 
-    if (route === 'GET /api/weather') return send(res, 200, weather.get());
-
-    if (route === 'GET /api/weather/places') {
-      const q = (query.get('q') ?? '').trim();
-      if (q.length < 2 || q.length > 60) return send(res, 422, { error: 'bad_query' });
-      try {
-        return send(res, 200, { places: await weather.search(q) });
-      } catch {
-        return send(res, 502, { error: 'weather_unreachable' });
-      }
-    }
-
-    if (route === 'PUT /api/weather') {
-      const problem = await weather.set(await readJson(req));
-      if (problem) return send(res, 422, { error: problem });
-      return send(res, 200, weather.get());
-    }
-
     return send(res, 404, { error: 'not_found' });
   }
 
