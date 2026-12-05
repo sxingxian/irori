@@ -101,6 +101,11 @@ const MIGRATIONS = [
    ) STRICT;
    ALTER TABLE calendars ADD COLUMN account_id INTEGER REFERENCES accounts(id) ON DELETE CASCADE;
    ALTER TABLE calendars ADD COLUMN remote_id TEXT;`,
+  // "Add events here": each owner may pick one linked calendar that the hub writes to. Its account must have
+  // given edit permission (can_write). Linked events keep their id at the service so they can be changed there.
+  `ALTER TABLE accounts ADD COLUMN can_write INTEGER NOT NULL DEFAULT 0 CHECK (can_write IN (0, 1));
+   ALTER TABLE calendars ADD COLUMN writable INTEGER NOT NULL DEFAULT 0 CHECK (writable IN (0, 1));
+   ALTER TABLE events ADD COLUMN remote_id TEXT;`,
 ];
 
 export function openDb(file) {

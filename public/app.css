@@ -225,3 +225,4 @@ main{padding:28px clamp(18px,3vw,44px) 140px;max-width:1360px;width:100%}
 #gCals{display:grid;gap:4px;margin-top:8px}#gCals label{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:16px;background:var(--step);cursor:pointer}
 #gCals input{width:20px;height:20px;accent-color:var(--ink);flex:none}
 #gappRow{margin-top:8px}
+.lrows .pill[aria-pressed=true]{background:var(--ink);color:var(--bg)}

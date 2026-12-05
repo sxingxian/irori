@@ -21,6 +21,16 @@ export function createDeviceSignIn(vault, p, { fetch = globalThis.fetch, now = (
     if (!res.ok) throw fail(`${p.name}_unreachable`);
     return res.json();
   }
+  // Writing goes to the same host only. A 403 means the account never gave edit permission.
+  async function send(method, url, access, body) {
+    if (new URL(url).origin !== p.apiOrigin) throw fail(`${p.name}_unreachable`);
+    const res = await fetch(url, { method, headers: { authorization: `Bearer ${access}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(10_000) });
+    if (res.status === 401) throw fail('signin_expired');
+    if (res.status === 403) throw fail('no_write_access');
+    if (method === 'DELETE' && (res.status === 404 || res.status === 410)) return {}; // already gone there
+    if (!res.ok) throw fail(`${p.name}_unreachable`);
+    return res.status === 204 ? {} : res.json().catch(() => ({}));
+  }
 
   function app() {
     if (vault.locked) throw fail('vault_locked');
@@ -40,16 +50,17 @@ export function createDeviceSignIn(vault, p, { fetch = globalThis.fetch, now = (
   const appStatus = () => { const s = vault.peek(p.appKey); return { saved: s.saved, updatedAt: s.updatedAt ?? null }; };
   const removeApp = () => vault.remove(p.appKey);
 
-  async function start(owner) {
+  // A sign-in asks to read calendars, or, when someone turns on "Add events here", to change them too.
+  async function start(owner, { write = false } = {}) {
     const a = app();
     for (const [id, f] of flows) if (f.expires < now()) flows.delete(id);
     if (flows.size >= MAX_FLOWS) throw fail('too_many_flows');
-    const r = await form(p.deviceUrl, { client_id: a.clientId, scope: p.scopes });
+    const r = await form(p.deviceUrl, { client_id: a.clientId, scope: write ? p.writeScopes : p.scopes });
     if (!r.ok) throw fail(['invalid_client', 'unauthorized_client'].includes(r.data.error) ? 'bad_app_key' : `${p.name}_unreachable`);
     const id = crypto.randomUUID();
     const interval = Math.max(5, Number(r.data.interval) || 5) * 1000;
     const life = Math.min(1800, Number(r.data.expires_in) || 900);
-    flows.set(id, { owner, device: r.data.device_code, interval, nextPoll: now() + interval, expires: now() + life * 1000 });
+    flows.set(id, { owner, write: !!write, device: r.data.device_code, interval, nextPoll: now() + interval, expires: now() + life * 1000 });
     return { flowId: id, userCode: String(r.data.user_code), verificationUrl: p.verificationUrl, expiresIn: life };
   }
 
@@ -80,16 +91,28 @@ export function createDeviceSignIn(vault, p, { fetch = globalThis.fetch, now = (
     const f = flows.get(id);
     if (!f || f.owner !== owner) return null;
     flows.delete(id);
-    return f.tokens ? { refresh: f.tokens.refresh, email: f.email, calendars: f.calendars } : null;
+    return f.tokens ? { refresh: f.tokens.refresh, email: f.email, calendars: f.calendars, write: f.write } : null;
   }
 
   // Some services hand out a new refresh token with each use; the caller keeps whichever comes back.
-  async function events(refresh, remoteId, span, tz) {
+  async function access(refresh, write) {
     const a = app();
-    const r = await form(p.tokenUrl, { client_id: a.clientId, ...secretOf(a), refresh_token: refresh, grant_type: 'refresh_token', ...(p.refreshScopes ? { scope: p.scopes } : {}) });
+    const r = await form(p.tokenUrl, { client_id: a.clientId, ...secretOf(a), refresh_token: refresh, grant_type: 'refresh_token', ...(p.refreshScopes ? { scope: write ? p.writeScopes : p.scopes } : {}) });
     if (!r.ok) throw fail(r.data.error === 'invalid_grant' ? 'signin_expired' : ['invalid_client', 'unauthorized_client'].includes(r.data.error) ? 'bad_app_key' : `${p.name}_unreachable`);
-    const list = await p.events((url, h) => get(url, r.data.access_token, h), remoteId, span, tz);
-    return { events: list, refresh: r.data.refresh_token && r.data.refresh_token !== refresh ? r.data.refresh_token : null };
+    return { token: r.data.access_token, refresh: r.data.refresh_token && r.data.refresh_token !== refresh ? r.data.refresh_token : null };
+  }
+
+  async function events(refresh, remoteId, span, tz, write = false) {
+    const t = await access(refresh, write);
+    return { events: await p.events((url, h) => get(url, t.token, h), remoteId, span, tz), refresh: t.refresh };
+  }
+
+  // Adds, changes or removes one event on the picked calendar. value is { day, time, name, place } on the home clock.
+  async function write(refresh, action, remoteId, eventId, value, tz) {
+    const t = await access(refresh, true);
+    const call = (method, url, body) => send(method, url, t.token, body);
+    const at = (url) => get(url, t.token);
+    return { remoteId: await p.write({ call, get: at }, action, remoteId, eventId, value, tz), refresh: t.refresh };
   }
 
   async function revoke(refresh) {
@@ -97,7 +120,7 @@ export function createDeviceSignIn(vault, p, { fetch = globalThis.fetch, now = (
     try { await form(p.revokeUrl, { token: refresh }); } catch {}
   }
 
-  return { name: p.name, setApp, appStatus, removeApp, start, poll, take, events, revoke };
+  return { name: p.name, setApp, appStatus, removeApp, start, poll, take, events, write, revoke };
 }
 
 // The email in the ID token, only to label the account. It came straight from the service over TLS.
@@ -114,3 +137,15 @@ export function homeClock(ms, tz) {
     .formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
   return { day: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
 }
+
+// The home's day and time to an instant, whatever the offset is on that day.
+export function homeToMs(day, time, tz) {
+  const want = Date.parse(`${day}T${time ?? '00:00'}:00Z`);
+  let ms = want;
+  for (let i = 0; i < 3; i++) {
+    const c = homeClock(ms, tz);
+    ms += want - Date.parse(`${c.day}T${c.time}:00Z`);
+  }
+  return ms;
+}
+export const nextDay = (day) => new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);

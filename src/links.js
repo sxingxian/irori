@@ -25,9 +25,9 @@ export function createLinks(db, vault, { fetch = fetchText, tz = HOME_TZ, now = 
 
   const ownerArg = (owner) => (owner === 'home' ? null : owner);
   function list(owner) {
-    return db.prepare(`SELECT c.id, c.kind, c.name, c.shared, c.synced_at, c.sync_error, a.label AS account, (SELECT COUNT(*) FROM events e WHERE e.calendar_id = c.id) AS count
+    return db.prepare(`SELECT c.id, c.kind, c.name, c.shared, c.synced_at, c.sync_error, c.writable, a.label AS account, a.can_write, (SELECT COUNT(*) FROM events e WHERE e.calendar_id = c.id) AS count
                        FROM calendars c LEFT JOIN accounts a ON a.id = c.account_id WHERE ${LINKED} AND c.owner_id IS ? ORDER BY c.kind, a.id, c.id`).all(ownerArg(owner))
-      .map((c) => ({ id: c.id, kind: c.kind, name: c.name, account: c.account ?? null, shared: !!c.shared, syncedAt: c.synced_at, error: c.sync_error, count: c.count }));
+      .map((c) => ({ id: c.id, kind: c.kind, name: c.name, account: c.account ?? null, shared: !!c.shared, writable: !!c.writable, canWrite: !!c.can_write, syncedAt: c.synced_at, error: c.sync_error, count: c.count }));
   }
 
   async function pull(link, etag) {
@@ -46,8 +46,8 @@ export function createLinks(db, vault, { fetch = fetchText, tz = HOME_TZ, now = 
     db.exec('BEGIN');
     try {
       db.prepare('DELETE FROM events WHERE calendar_id = ?').run(id);
-      const add = db.prepare('INSERT INTO events (calendar_id, day, time, name, place, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
-      for (const e of events) add.run(id, e.day, e.time, clean(e.name).slice(0, 80) || 'Busy', clean(e.place).slice(0, 60), t, t);
+      const add = db.prepare('INSERT INTO events (calendar_id, day, time, name, place, created_at, updated_at, remote_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+      for (const e of events) add.run(id, e.day, e.time, clean(e.name).slice(0, 80) || 'Busy', clean(e.place).slice(0, 60), t, t, typeof e.remoteId === 'string' ? e.remoteId.slice(0, 1024) : null);
       db.prepare('UPDATE calendars SET synced_at = ?, sync_error = NULL, etag = ? WHERE id = ?').run(t, etag ?? null, id);
       db.exec('COMMIT');
     } catch (err) { db.exec('ROLLBACK'); throw err; }
@@ -84,9 +84,11 @@ export function createLinks(db, vault, { fetch = fetchText, tz = HOME_TZ, now = 
     if (c.kind === 'ics') vault.remove(secret(id));
     if (c.account_id && !db.prepare('SELECT 1 FROM calendars WHERE account_id = ?').get(c.account_id)) {
       const refresh = vault.locked ? null : vault.get(token(c.account_id));
+      // Google signs out every copy of a sign-in at once, so the same account linked elsewhere in the home is left alone.
+      const twin = db.prepare('SELECT 1 FROM accounts a JOIN accounts b ON b.provider = a.provider AND b.label = a.label AND b.id <> a.id WHERE a.id = ?').get(c.account_id);
       db.prepare('DELETE FROM accounts WHERE id = ?').run(c.account_id);
       vault.remove(token(c.account_id));
-      if (refresh) await providers[c.kind]?.revoke(refresh);
+      if (refresh && !twin) await providers[c.kind]?.revoke(refresh);
     }
     return { link: { id, name: c.name } };
   }
@@ -101,7 +103,7 @@ export function createLinks(db, vault, { fetch = fetchText, tz = HOME_TZ, now = 
     const done = typeof flowId === 'string' ? p.take(flowId, owner) : null;
     if (!done) return { error: 'flow_expired' };
     const picked = done.calendars.filter((c) => remoteIds.includes(c.remoteId));
-    if (!picked.length) { await p.revoke(done.refresh); return { error: 'pick_a_calendar' }; }
+    if (!picked.length) return { error: 'pick_a_calendar' };
     const t = now();
     const accountId = Number(db.prepare('INSERT INTO accounts (owner_id, provider, label, created_at) VALUES (?, ?, ?, ?)').run(ownerArg(owner), provider, done.email, t).lastInsertRowid);
     vault.set(token(accountId), done.refresh);
@@ -114,12 +116,65 @@ export function createLinks(db, vault, { fetch = fetchText, tz = HOME_TZ, now = 
     const refresh = vault.get(token(c.account_id));
     if (!refresh) return { error: 'signin_expired' };
     try {
-      const got = await providers[c.kind].events(refresh, c.remote_id, span(), tz);
+      const write = !!db.prepare('SELECT can_write FROM accounts WHERE id = ?').get(c.account_id)?.can_write;
+      const got = await providers[c.kind].events(refresh, c.remote_id, span(), tz, write);
       // Microsoft hands out a new refresh token with each use; the newest one is kept.
       if (got.refresh && db.prepare('SELECT 1 FROM accounts WHERE id = ?').get(c.account_id)) vault.set(token(c.account_id), got.refresh);
       return { events: got.events };
     } catch (err) {
       return { error: ['signin_expired', 'bad_app_key', 'no_app_key', 'vault_locked'].includes(err.code) ? err.code : `${c.kind}_unreachable` };
+    }
+  }
+
+  // "Add events here": one linked calendar per owner that the hub writes to. Its account needs edit permission,
+  // which only comes from signing in again with it (allowWrite).
+  function setWritable(owner, id, on) {
+    const c = owned(owner, id);
+    if (!c || c.kind === 'ics') return { error: 'not_found' };
+    if (!on) { db.prepare('UPDATE calendars SET writable = 0 WHERE id = ?').run(id); return { link: { id, name: c.name } }; }
+    if (!db.prepare('SELECT can_write FROM accounts WHERE id = ?').get(c.account_id)?.can_write) return { error: 'needs_write_signin' };
+    pick(owner, id);
+    return { link: { id, name: c.name } };
+  }
+  function pick(owner, id) {
+    db.exec('BEGIN');
+    try {
+      db.prepare('UPDATE calendars SET writable = 0 WHERE owner_id IS ?').run(ownerArg(owner));
+      db.prepare('UPDATE calendars SET writable = 1 WHERE id = ?').run(id);
+      db.exec('COMMIT');
+    } catch (err) { db.exec('ROLLBACK'); throw err; }
+  }
+
+  // Finishing the second sign-in: it must be the same account, and it must have asked for edit permission.
+  async function allowWrite({ provider, owner, flowId, calendarId }) {
+    const p = providers[provider];
+    const c = p && owned(owner, calendarId);
+    if (!c || c.kind !== provider) return { error: 'not_found' };
+    if (vault.locked) return { error: 'vault_locked' };
+    const done = typeof flowId === 'string' ? p.take(flowId, owner) : null;
+    if (!done || !done.write) return { error: 'flow_expired' };
+    const account = db.prepare('SELECT * FROM accounts WHERE id = ?').get(c.account_id);
+    if (done.email !== account.label || !done.calendars.some((x) => x.remoteId === c.remote_id)) return { error: 'wrong_account' };
+    vault.set(token(account.id), done.refresh);
+    db.prepare('UPDATE accounts SET can_write = 1 WHERE id = ?').run(account.id);
+    pick(owner, calendarId);
+    return { link: { id: c.id, name: c.name }, account: account.label };
+  }
+
+  // Adds, changes or removes one event at the service of the picked calendar. Returns the event's id there.
+  async function writeEvent(calendarId, action, eventId, value) {
+    const c = db.prepare(`SELECT c.*, a.can_write FROM calendars c JOIN accounts a ON a.id = c.account_id WHERE c.id = ? AND ${LINKED}`).get(calendarId);
+    if (!c || !c.writable || !c.can_write) return { error: 'read_only' };
+    if (action !== 'add' && !eventId) return { error: 'read_only' }; // came from a feed without ids
+    if (vault.locked) return { error: 'vault_locked' };
+    const refresh = vault.get(token(c.account_id));
+    if (!refresh) return { error: 'signin_expired' };
+    try {
+      const r = await providers[c.kind].write(refresh, action, c.remote_id, eventId, value, tz);
+      if (r.refresh && db.prepare('SELECT 1 FROM accounts WHERE id = ?').get(c.account_id)) vault.set(token(c.account_id), r.refresh);
+      return { remoteId: r.remoteId };
+    } catch (err) {
+      return { error: ['signin_expired', 'bad_app_key', 'no_app_key', 'vault_locked', 'no_write_access'].includes(err.code) ? err.code : `${c.kind}_unreachable` };
     }
   }
 
@@ -165,5 +220,5 @@ export function createLinks(db, vault, { fetch = fetchText, tz = HOME_TZ, now = 
     } finally { running = false; }
   }
 
-  return { list, add, addAccount, remove, providers, sync: (owner, id) => (owned(owner, id) ? sync(id) : { error: 'not_found' }), syncAll };
+  return { list, add, addAccount, remove, providers, setWritable, allowWrite, writeEvent, sync: (owner, id) => (owned(owner, id) ? sync(id) : { error: 'not_found' }), syncAll };
 }

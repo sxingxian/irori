@@ -1,7 +1,7 @@
 // Outlook, Hotmail and Microsoft 365 calendars, signed in with the home's own Microsoft app key:
 // an app registration the household makes in its own (free) Microsoft Entra directory, open to
 // personal and work accounts, with public client flows allowed. No client secret is needed.
-import { createDeviceSignIn, homeClock } from './oauthdevice.js';
+import { createDeviceSignIn, homeClock, homeToMs, nextDay } from './oauthdevice.js';
 
 const GRAPH = 'https://graph.microsoft.com/v1.0';
 const LOGIN = 'https://login.microsoftonline.com/common/oauth2/v2.0';
@@ -17,6 +17,7 @@ export const microsoftProvider = {
   verificationUrl: 'https://microsoft.com/devicelogin',
   apiOrigin: 'https://graph.microsoft.com',
   scopes: 'openid email offline_access https://graph.microsoft.com/Calendars.Read',
+  writeScopes: 'openid email offline_access https://graph.microsoft.com/Calendars.ReadWrite',
   refreshScopes: true,
   checkApp({ clientId }) {
     if (typeof clientId !== 'string' || !GUID.test(clientId.trim())) return { error: 'bad_client_id' };
@@ -29,19 +30,36 @@ export const microsoftProvider = {
   // calendarView expands repeats. Times come back in UTC because we ask for it.
   async events(get, remoteId, { from, to }, tz) {
     const out = [];
-    const q = new URLSearchParams({ startDateTime: `${from}T00:00:00Z`, endDateTime: `${to}T23:59:59Z`, $select: 'subject,location,start,isAllDay,isCancelled', $top: '500' });
+    const q = new URLSearchParams({ startDateTime: `${from}T00:00:00Z`, endDateTime: `${to}T23:59:59Z`, $select: 'id,subject,location,start,isAllDay,isCancelled', $top: '500' });
     let url = `${GRAPH}/me/calendars/${encodeURIComponent(remoteId)}/calendarView?${q}`;
     for (let i = 0; i < 10 && url; i++) {
       const data = await get(url, { prefer: 'outlook.timezone="UTC"' });
       for (const e of data.value ?? []) {
         if (e.isCancelled || !e.start?.dateTime) continue;
         const at = microsoftStart(e, tz);
-        if (at) out.push({ ...at, name: e.subject, place: e.location?.displayName });
+        if (at) out.push({ ...at, name: e.subject, place: e.location?.displayName, remoteId: e.id ? String(e.id) : null });
       }
       url = data['@odata.nextLink'] ?? null;
       if (out.length >= 5000) break;
     }
     return out;
+  },
+  // Times go out in UTC, like they come back, so no Windows time zone names are needed.
+  async write({ call, get }, action, remoteId, eventId, v, tz) {
+    const one = `${GRAPH}/me/events/${encodeURIComponent(eventId ?? '')}`;
+    if (action === 'remove') { await call('DELETE', one); return eventId; }
+    let length = null;
+    if (action === 'update') {
+      const old = await get(`${one}?$select=start,end,isAllDay`);
+      length = old.isAllDay ? null : Date.parse(`${old.end?.dateTime}Z`) - Date.parse(`${old.start?.dateTime}Z`);
+    }
+    const utc = (ms) => ({ dateTime: new Date(ms).toISOString().slice(0, 19), timeZone: 'UTC' });
+    const when = v.time
+      ? (() => { const start = homeToMs(v.day, v.time, tz); return { isAllDay: false, start: utc(start), end: utc(start + (length > 0 ? length : 3_600_000)) }; })()
+      : { isAllDay: true, start: { dateTime: `${v.day}T00:00:00`, timeZone: 'UTC' }, end: { dateTime: `${nextDay(v.day)}T00:00:00`, timeZone: 'UTC' } };
+    const body = { subject: v.name, location: { displayName: v.place }, ...when };
+    const r = action === 'add' ? await call('POST', `${GRAPH}/me/calendars/${encodeURIComponent(remoteId)}/events`, body) : await call('PATCH', one, body);
+    return r.id ? String(r.id) : eventId ?? null;
   },
 };
 

@@ -1,6 +1,6 @@
 import { startWeather } from './weather.js';
 import { startPeople } from './people.js';
-import { startCalendar, calendarFor } from './calendar.js';
+import { startCalendar, calendarFor, showCalendar } from './calendar.js';
 import { $, api, pad, toast, wrongPin, MESSAGES, askNewPin, PASSKEY, getPasskey, passkeysWork, setPasskeysHere, showHomeName } from './ui.js';
 
 const SETUP_PIN = '8888';
@@ -61,7 +61,10 @@ function route() {
     if (a.dataset.view === view) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
   for (const v of document.querySelectorAll('.view')) v.classList.toggle('on', v.id === `v-${view}`);
+  if (view === 'calendar' && view !== shownView) showCalendar();
+  shownView = view;
 }
+let shownView = null;
 
 let person = null;
 const timeFmt = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
