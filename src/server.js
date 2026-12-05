@@ -83,10 +83,10 @@ async function serveStatic(req, res, publicDir) {
   }
 }
 
-export function createHub({ db, publicDir, allowedHosts = [] }) {
+export function createHub({ db, weather, publicDir, allowedHosts = [] }) {
   publicDir = resolve(publicDir);
 
-  async function api(req, res, path) {
+  async function api(req, res, path, query) {
     const token = readCookie(req);
     const signedIn = hasSession(db, token);
     const route = `${req.method} ${path}`;
@@ -118,13 +118,31 @@ export function createHub({ db, publicDir, allowedHosts = [] }) {
     // Every route added below this line is closed until the setup PIN has been changed.
     if (isDefaultPin(db)) return send(res, 403, { error: 'pin_change_required' });
 
+    if (route === 'GET /api/weather') return send(res, 200, weather.get());
+
+    if (route === 'GET /api/weather/places') {
+      const q = (query.get('q') ?? '').trim();
+      if (q.length < 2 || q.length > 60) return send(res, 422, { error: 'bad_query' });
+      try {
+        return send(res, 200, { places: await weather.search(q) });
+      } catch {
+        return send(res, 502, { error: 'weather_unreachable' });
+      }
+    }
+
+    if (route === 'PUT /api/weather') {
+      const problem = await weather.set(await readJson(req));
+      if (problem) return send(res, 422, { error: problem });
+      return send(res, 200, weather.get());
+    }
+
     return send(res, 404, { error: 'not_found' });
   }
 
   return createServer(async (req, res) => {
     try {
       if (!hostAllowed(req.headers.host, allowedHosts)) return send(res, 421, { error: 'unknown_host' });
-      const path = new URL(req.url, 'http://x').pathname;
+      const { pathname: path, searchParams } = new URL(req.url, 'http://x');
       if (!path.startsWith('/api/')) {
         if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: 'method_not_allowed' });
         return await serveStatic(req, res, publicDir);
@@ -136,7 +154,7 @@ export function createHub({ db, publicDir, allowedHosts = [] }) {
         if (origin && (!URL.canParse(origin) || new URL(origin).host !== req.headers.host)) return send(res, 403, { error: 'bad_origin' });
         if (!(req.headers['content-type'] ?? '').startsWith('application/json')) return send(res, 415, { error: 'json_only' });
       }
-      await api(req, res, path);
+      await api(req, res, path, searchParams);
     } catch (err) {
       if (!err.status) console.error(err);
       if (!res.headersSent) send(res, err.status ?? 500, { error: err.status ? err.message.replace(' ', '_') : 'server_error' });

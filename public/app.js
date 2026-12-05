@@ -1,3 +1,5 @@
+import { startWeather } from './weather.js';
+
 const $ = (s) => document.querySelector(s);
 const SETUP_PIN = '8888';
 
@@ -146,6 +148,8 @@ function tick() {
   const now = new Date();
   $('#clock').textContent = timeFmt.format(now);
   $('#when').textContent = dateFmt.format(now);
+  const h = now.getHours();
+  $('#hello').textContent = `Good ${h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening'}`;
   setTimeout(tick, 60_000 - (now % 60_000));
 }
 
@@ -162,3 +166,4 @@ route();
 tick();
 if (mustChange) await changePin(true);
 else pad.close();
+startWeather({ api, toast });
