@@ -61,12 +61,16 @@ const MIGRATIONS = [
      last4 TEXT NOT NULL,
      updated_at INTEGER NOT NULL
    ) STRICT;`,
-  // Calendars kept on the hub: the household's (id 1) and one per member. Removing a member removes theirs.
+  // Calendars: the household's own (id 1) and one per member, kept on the hub ('hub'). Linked calendars
+  // from outside come later as more rows of another kind. Removing a member removes theirs.
   `CREATE TABLE calendars (
      id INTEGER PRIMARY KEY,
-     owner_id INTEGER UNIQUE REFERENCES members(id) ON DELETE CASCADE,
+     owner_id INTEGER REFERENCES members(id) ON DELETE CASCADE,
+     kind TEXT NOT NULL DEFAULT 'hub',
+     name TEXT,
      shared INTEGER NOT NULL DEFAULT 0 CHECK (shared IN (0, 1))
    ) STRICT;
+   CREATE UNIQUE INDEX one_hub_calendar_each ON calendars (owner_id) WHERE kind = 'hub';
    INSERT INTO calendars (id, owner_id) VALUES (1, NULL);
    CREATE TABLE events (
      id INTEGER PRIMARY KEY,

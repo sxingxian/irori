@@ -39,7 +39,7 @@ export function eventProblem({ day, time, name, place }) {
 // Everyone but a guest sees the household's. A member sees their own, and anyone's they share.
 export function calendarsFor(db, profile) {
   if (profile.kind === 'guest') return [];
-  db.prepare('INSERT OR IGNORE INTO calendars (owner_id) SELECT id FROM members').run();
+  db.prepare("INSERT INTO calendars (owner_id) SELECT id FROM members m WHERE NOT EXISTS (SELECT 1 FROM calendars c WHERE c.owner_id = m.id AND c.kind = 'hub')").run();
   const me = profile.kind === 'member' ? profile : null;
   return db.prepare(`SELECT c.id, c.owner_id, c.shared, m.name FROM calendars c LEFT JOIN members m ON m.id = c.owner_id
                      ORDER BY c.owner_id IS NOT NULL, m.created_at, m.id`).all()
