@@ -1,0 +1,271 @@
+// Who is using this screen, the admin gate on Settings, and Settings, Members.
+// The hub decides every permission; this page only shows what the hub allows.
+import { $, api, esc, pad, toast, wrongPin, MESSAGES, askPin, askNewPin } from './ui.js';
+
+const ROLE = { admin: 'Admin', adult: 'Adult', child: 'Child' };
+const ROLE_NOTE = {
+  admin: 'Can change settings and manage members.',
+  adult: 'Everything except settings.',
+  child: 'No settings. Switches with a tap, no PIN.',
+};
+const IDLE_MS = 2 * 60_000;
+
+let me, onChange, stab = 'members', selected = null;
+
+const initial = (name) => esc([...name.trim()][0]?.toUpperCase() ?? '?');
+const elevated = () => me.profile.kind !== 'household' || me.admin;
+
+async function refresh() {
+  const r = await api('GET', '/api/me');
+  if (!r.signedIn) return location.reload();
+  me = r;
+  render();
+}
+
+function render() {
+  const p = me.profile;
+  $('#profAv').innerHTML = p.kind === 'member' ? initial(p.name) : p.kind === 'guest' ? 'G' : 'H';
+  $('#profName').textContent = p.kind === 'member' ? p.name : p.kind === 'guest' ? 'Guest' : 'Household';
+  onChange(p);
+  renderSettings();
+  if (!$('#profiles').hidden) renderProfiles();
+}
+
+/* ---------- Who's using this screen? */
+
+function pinWord(m) {
+  if (m.role === 'child') return 'Switches with a tap';
+  return m.pin === 'set' ? 'Asks for their PIN' : 'No PIN yet. An admin sets one in Settings';
+}
+
+function renderProfiles() {
+  const cur = me.profile;
+  const row = (key, face, name, note, current, disabled = false) =>
+    `<button class="r pick" type="button" data-to="${key}" aria-current="${current}"${disabled ? ' disabled' : ''}><span class="av" aria-hidden="true">${face}</span><span class="txt">${esc(name)}<small>${esc(note)}</small></span></button>`;
+  $('#prList').innerHTML = [
+    row('household', 'H', 'Household', 'The shared view', cur.kind === 'household'),
+    ...me.members.map((m) => row(m.id, initial(m.name), m.name, `${ROLE[m.role]} · ${pinWord(m)}`, cur.kind === 'member' && cur.id === m.id, m.role !== 'child' && m.pin !== 'set')),
+    row('guest', 'G', 'Guest', 'The clock only', cur.kind === 'guest'),
+  ].join('');
+  // Only someone who could sign the screen back in may sign it out.
+  $('#prPin').hidden = $('#signOut').hidden = !(cur.kind === 'member' && cur.role !== 'child');
+}
+
+function openProfiles() {
+  renderProfiles();
+  $('#profiles').hidden = false;
+  $('#profiles .sheet').focus();
+}
+const closeProfiles = () => { $('#profiles').hidden = true; $('#prof').focus(); };
+
+async function switchTo(key) {
+  const to = key === 'household' || key === 'guest' ? key : Number(key);
+  const m = me.members.find((x) => x.id === to);
+  closeProfiles();
+  if (m && m.role !== 'child') {
+    const r = await askPin(`${m.name}’s PIN`, '', (pin) => api('POST', '/api/profile', { to, pin }));
+    if (!r) return;
+  } else {
+    const r = await api('POST', '/api/profile', { to });
+    if (r.status !== 200) return toast(MESSAGES[r.error] ?? 'That did not work. Try again.');
+  }
+  if (location.hash === '#settings' && to === 'household') location.hash = '#now';
+  await refresh();
+}
+
+async function changeOwnPin() {
+  const p = me.profile;
+  closeProfiles();
+  pad.open({ cancellable: true });
+  let current = await pad.ask(`${p.name}’s current PIN`);
+  for (;;) {
+    if (current === null) return pad.close();
+    const next = await askNewPin('Use 4 to 8 digits that are hard to guess.');
+    if (next === null) return pad.close();
+    const r = await api('PUT', '/api/pin', { memberId: p.id, current, next });
+    if (r.status === 200) { pad.close(); toast('PIN changed. Screens it signed in will ask again.'); return refresh(); }
+    if (r.error === 'signed_out') return location.reload();
+    if (r.error === 'wrong_pin') { pad.say(wrongPin(r), true); current = await pad.ask(`${p.name}’s current PIN`); }
+    else if (r.error === 'locked') { await pad.lock(r.retryAfter); current = await pad.ask(`${p.name}’s current PIN`); }
+    else pad.say(MESSAGES[r.error] ?? 'That did not work. Try again.', true);
+  }
+}
+
+/* ---------- back to Household after two minutes without a touch */
+
+let lastTouch = Date.now(), lastPing = 0;
+function touched() {
+  lastTouch = Date.now();
+  // Tell the hub now and then, so its own two-minute clock matches the screen's.
+  if (elevated() && lastTouch - lastPing > 30_000) { lastPing = lastTouch; api('POST', '/api/touch'); }
+}
+async function idleCheck() {
+  if (!elevated() || Date.now() - lastTouch < IDLE_MS || !$('#pin').hidden) return;
+  await api('POST', '/api/profile', { to: 'household' });
+  for (const id of ['#profiles', '#addSheet']) $(id).hidden = true;
+  if (location.hash === '#settings') location.hash = '#now';
+  await refresh();
+}
+
+/* ---------- Settings: the admin gate and the tabs */
+
+function renderSettings() {
+  $('#setLock').hidden = me.admin;
+  $('#setOpen').hidden = !me.admin;
+  if (!me.admin) return;
+  for (const b of document.querySelectorAll('#stabs [data-st]')) b.setAttribute('aria-pressed', b.dataset.st === stab);
+  for (const p of document.querySelectorAll('#setOpen [data-panel]')) p.hidden = p.dataset.panel !== stab;
+  renderMembers();
+}
+
+async function unlock() {
+  const r = await askPin('An admin’s PIN', 'To open Settings.', (pin) => api('POST', '/api/admin', { pin }));
+  if (r) await refresh();
+}
+
+// Any admin-only call that comes back refused means the hub closed Settings: show the gate again.
+async function adminCall(method, path, body) {
+  const r = await api(method, path, body);
+  if (r.error === 'admin_required') { toast(MESSAGES.admin_required); await refresh(); }
+  return r;
+}
+
+/* ---------- Settings, Members */
+
+function pinStatus(m) {
+  if (m.role === 'child') return 'Children switch with a tap';
+  return m.pin === 'set' ? 'Set' : m.pin === 'setup' ? 'Still the setup PIN 8888' : 'Not set yet';
+}
+
+function renderMembers() {
+  if (!me.members.some((m) => m.id === selected)) selected = me.members[0]?.id ?? null;
+  $('#memList').innerHTML = me.members.map((m) =>
+    `<button class="r pick" type="button" data-sm="${m.id}" aria-current="${m.id === selected}"><span class="av" aria-hidden="true">${initial(m.name)}</span><span class="txt">${esc(m.name)}<small>${ROLE[m.role]} · ${esc(pinStatus(m))}</small></span></button>`).join('');
+  const m = me.members.find((x) => x.id === selected);
+  if (!m) { $('#memDetail').innerHTML = ''; return; }
+  const pinActs = m.role === 'child' ? ''
+    : m.pin === 'set' ? '<button class="pill" type="button" data-m="clearPin">Clear PIN</button>'
+    : '<button class="pill" type="button" data-m="setPin">Set PIN</button>';
+  $('#memDetail').innerHTML = `
+   <div class="mhead"><span class="av big" aria-hidden="true">${initial(m.name)}</span><h2>${esc(m.name)}</h2></div>
+   <label class="lbl" for="mName">Name</label>
+   <input class="f" id="mName" maxlength="24" autocomplete="off" value="${esc(m.name)}">
+   <h3>Role</h3>
+   <div class="tabs" role="group" aria-label="Role" id="mRole">${['adult', 'child', 'admin'].map((r) => `<button class="pill" type="button" data-role="${r}" aria-pressed="${r === m.role}">${ROLE[r]}</button>`).join('')}</div>
+   <p class="meta" id="mRoleNote">${ROLE_NOTE[m.role]}</p>
+   <h3>PIN</h3>
+   <div class="r"><div class="txt">${esc(pinStatus(m))}<small>${m.role === 'child' ? 'No PIN needed.' : 'They type it themselves on this screen. Clearing it signs out the screens it signed in.'}</small></div>${pinActs ? `<div class="acts tight">${pinActs}</div>` : ''}</div>
+   <div class="acts">
+    <button class="pill solid" type="button" data-m="save">Save</button>
+    ${m.role !== 'admin' ? `<button class="pill" type="button" data-m="remove">Remove ${esc(m.name)}</button>` : ''}
+   </div>`;
+}
+
+async function memberAction(act) {
+  const m = me.members.find((x) => x.id === selected);
+  if (!m) return;
+  let r;
+  if (act === 'save') {
+    const role = $('#mRole [aria-pressed=true]')?.dataset.role ?? m.role;
+    if (role === 'child' && m.role !== 'child' && m.pin === 'set') toast(`${m.name}’s PIN will be cleared. Children switch with a tap.`);
+    r = await adminCall('PATCH', `/api/members/${m.id}`, { name: $('#mName').value, role });
+    if (r.status === 200) toast('Saved.');
+  } else if (act === 'remove') {
+    // A second press within a few seconds confirms, instead of a browser dialog that would block the kiosk.
+    const btn = document.querySelector('[data-m=remove]');
+    if (!btn.dataset.armed) {
+      btn.dataset.armed = '1';
+      btn.textContent = `Press again to remove ${m.name}`;
+      setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.textContent = `Remove ${m.name}`; } }, 4000);
+      return;
+    }
+    r = await adminCall('DELETE', `/api/members/${m.id}`);
+    if (r.status === 200) toast(`${m.name} removed. Screens they signed in are signed out.`);
+  } else if (act === 'clearPin') {
+    r = await adminCall('DELETE', `/api/members/${m.id}/pin`);
+    if (r.status === 200) toast(`${m.name}’s PIN cleared.`);
+  } else if (act === 'setPin') {
+    pad.open({ cancellable: true });
+    const next = await askNewPin(`Hand the screen to ${m.name}. They choose 4 to 8 digits that are hard to guess.`);
+    pad.close();
+    if (next === null) return;
+    r = await adminCall('PUT', `/api/members/${m.id}/pin`, { next });
+    if (r.status === 200) toast(`${m.name}’s PIN is set.`);
+  }
+  if (!r || r.error === 'admin_required') return;
+  if (r.status !== 200) return toast(MESSAGES[r.error] ?? 'That did not work. Try again.');
+  me.members = r.members;
+  renderMembers();
+}
+
+/* ---------- Add a member */
+
+function addRoleNote() {
+  const role = $('#addRole [aria-pressed=true]').dataset.role;
+  $('#addRoleNote').textContent = ROLE_NOTE[role];
+}
+function openAdd() {
+  $('#addName').value = '';
+  for (const b of document.querySelectorAll('#addRole [data-role]')) b.setAttribute('aria-pressed', b.dataset.role === 'adult');
+  addRoleNote();
+  $('#addSheet').hidden = false;
+  $('#addName').focus();
+}
+const closeAdd = () => { $('#addSheet').hidden = true; $('#addMember').focus(); };
+
+async function submitAdd(e) {
+  e.preventDefault();
+  const role = $('#addRole [aria-pressed=true]').dataset.role;
+  const r = await adminCall('POST', '/api/members', { name: $('#addName').value, role });
+  if (r.error === 'admin_required') return closeAdd();
+  if (r.status !== 201) return toast(MESSAGES[r.error] ?? 'That did not work. Try again.');
+  me.members = r.members;
+  selected = r.member.id;
+  closeAdd();
+  renderMembers();
+  toast(role === 'child' ? `${r.member.name} added.` : `${r.member.name} added. Set their PIN so they can switch to themselves.`);
+}
+
+const pressIn = (group, e, key) => {
+  const b = e.target.closest(`[data-${key}]`);
+  if (!b) return null;
+  for (const x of group.querySelectorAll(`[data-${key}]`)) x.setAttribute('aria-pressed', x === b);
+  return b.dataset[key];
+};
+
+export function startPeople(first, changed) {
+  me = first;
+  onChange = changed;
+
+  $('#prof').addEventListener('click', openProfiles);
+  $('#prClose').addEventListener('click', closeProfiles);
+  $('#prList').addEventListener('click', (e) => { const k = e.target.closest('[data-to]')?.dataset.to; if (k) switchTo(k); });
+  $('#prPin').addEventListener('click', changeOwnPin);
+
+  $('#setUnlock').addEventListener('click', unlock);
+  $('#stabs').addEventListener('click', (e) => { const t = pressIn($('#stabs'), e, 'st'); if (t) { stab = t; renderSettings(); } });
+  $('#memList').addEventListener('click', (e) => { const id = e.target.closest('[data-sm]')?.dataset.sm; if (id) { selected = Number(id); renderMembers(); } });
+  $('#memDetail').addEventListener('click', (e) => {
+    const role = pressIn($('#memDetail'), e, 'role');
+    if (role) { $('#mRoleNote').textContent = ROLE_NOTE[role]; return; }
+    const act = e.target.closest('[data-m]')?.dataset.m;
+    if (act) memberAction(act);
+  });
+
+  $('#addMember').addEventListener('click', openAdd);
+  $('#addCancel').addEventListener('click', closeAdd);
+  $('#addForm').addEventListener('submit', submitAdd);
+  $('#addRole').addEventListener('click', (e) => { if (pressIn($('#addRole'), e, 'role')) addRoleNote(); });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (!$('#profiles').hidden) closeProfiles();
+    else if (!$('#addSheet').hidden) closeAdd();
+  });
+  for (const ev of ['pointerdown', 'keydown']) document.addEventListener(ev, touched, { passive: true });
+  setInterval(idleCheck, 5000);
+  // The hub's clock can end a profile on its own (another screen cleared a PIN, a role changed).
+  setInterval(() => { if (elevated()) refresh(); }, 30_000);
+
+  render();
+}

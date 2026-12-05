@@ -22,6 +22,7 @@
    <a href="#now" data-view="now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg>Now</a>
    <a href="#settings" data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></svg>Settings</a>
   </nav>
+  <button class="prof" id="prof" type="button" aria-haspopup="dialog"><span class="av" id="profAv" aria-hidden="true"></span><span id="profName">Household</span></button>
  </aside>
 
  <main>
@@ -33,17 +34,35 @@
   </section>
 
   <section class="view" id="v-settings" aria-labelledby="setT">
-   <div class="vh"><div><h1 id="setT">Settings</h1><p>For this hub and this screen.</p></div></div>
-   <div class="grid2">
-    <section class="gl pad" aria-labelledby="secT">
-     <h2 id="secT">Security</h2>
-     <p class="meta">One PIN signs in every screen and phone in the home. Changing it signs the others out.</p>
-     <div class="acts">
-      <button class="pill solid" id="changePin" type="button">Change PIN</button>
-      <button class="pill" id="signOut" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/></svg>Sign out</button>
+   <div class="vh"><div><h1 id="setT">Settings</h1><p>Everything about this home lives here. Only admins can open it.</p></div></div>
+
+   <section class="gl lockwall" id="setLock" aria-labelledby="lockT">
+    <h2 id="lockT">Settings are for admins</h2>
+    <p class="meta">Confirm it’s you with an admin’s PIN. Settings close again when the screen goes back to Household.</p>
+    <div class="acts"><button class="pill solid" id="setUnlock" type="button">Continue as admin</button></div>
+   </section>
+
+   <div id="setOpen" hidden>
+    <div class="tabs stabs" role="group" aria-label="Settings sections" id="stabs">
+     <button class="pill" type="button" data-st="members">Members</button>
+     <button class="pill" type="button" data-st="ints">Integrations</button>
+     <button class="pill" type="button" data-st="display">Display</button>
+     <button class="pill" type="button" data-st="security">Security</button>
+    </div>
+
+    <section class="gl pad st" data-panel="members" aria-label="Members">
+     <div class="set2">
+      <div>
+       <h2>Family</h2>
+       <div class="rows" id="memList"></div>
+       <div class="acts"><button class="pill" type="button" id="addMember">Add a member</button></div>
+       <p class="meta">Guests get the clock only, and never need an account.</p>
+      </div>
+      <div id="memDetail"></div>
      </div>
     </section>
-    <section class="gl pad" aria-labelledby="wxT">
+
+    <section class="gl pad st" data-panel="ints" aria-labelledby="wxT">
      <h2 id="wxT">Weather</h2>
      <p class="meta">From Open-Meteo: free, no account. Only your town's rough location, to about 1 km, leaves the hub.</p>
      <div id="wxPlace"></div>
@@ -58,7 +77,8 @@
       <button class="pill" type="button" data-u="F">°F</button>
      </div>
     </section>
-    <section class="gl pad" aria-labelledby="dispT">
+
+    <section class="gl pad st" data-panel="display" aria-labelledby="dispT">
      <h2 id="dispT">Display</h2>
      <p class="meta">Saved on this screen only.</p>
      <h3>Appearance</h3>
@@ -71,6 +91,12 @@
       <div class="txt">Lite mode<small>Solid panels instead of glass. Smoother on the Pi's screen.</small></div>
       <button class="switch" type="button" role="switch" aria-checked="false" aria-label="Lite mode" id="lite"></button>
      </div>
+    </section>
+
+    <section class="gl pad st" data-panel="security" aria-labelledby="secT">
+     <h2 id="secT">Security</h2>
+     <p class="meta">Each admin and adult has their own PIN; children switch with a tap. Five wrong tries on any keypad pause every keypad for 30 seconds, doubling each time, up to 15 minutes.</p>
+     <p class="meta">People change their own PIN, or sign this screen out, from their name in the menu.</p>
     </section>
    </div>
   </section>
@@ -94,6 +120,38 @@
   </div>
   <button class="pill" type="button" id="pinCancel">Cancel</button>
  </div>
+</div>
+
+<div class="ov" id="profiles" role="dialog" aria-modal="true" aria-labelledby="prT" hidden>
+ <div class="sheet gl wide" tabindex="-1">
+  <h2 id="prT">Who’s using this screen?</h2>
+  <p class="meta">It goes back to Household after two minutes without a touch.</p>
+  <div class="pps" id="prList"></div>
+  <div class="acts">
+   <button class="pill" type="button" id="prPin" hidden>Change my PIN</button>
+   <button class="pill" type="button" id="signOut" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/></svg>Sign out this screen</button>
+   <button class="pill" type="button" id="prClose">Close</button>
+  </div>
+ </div>
+</div>
+
+<div class="ov" id="addSheet" role="dialog" aria-modal="true" aria-labelledby="addT" hidden>
+ <form class="sheet gl wide" id="addForm" tabindex="-1">
+  <h2 id="addT">Add a member</h2>
+  <label class="lbl" for="addName">Name</label>
+  <input class="f" id="addName" maxlength="24" autocomplete="off" required>
+  <h3>Role</h3>
+  <div class="tabs" role="group" aria-label="Role" id="addRole">
+   <button class="pill" type="button" data-role="adult" aria-pressed="true">Adult</button>
+   <button class="pill" type="button" data-role="child" aria-pressed="false">Child</button>
+   <button class="pill" type="button" data-role="admin" aria-pressed="false">Admin</button>
+  </div>
+  <p class="meta" id="addRoleNote"></p>
+  <div class="acts">
+   <button class="pill solid" type="submit">Add</button>
+   <button class="pill" type="button" id="addCancel">Cancel</button>
+  </div>
+ </form>
 </div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>

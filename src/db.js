@@ -4,6 +4,28 @@ import { DatabaseSync } from 'node:sqlite';
 const MIGRATIONS = [
   `CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
    CREATE TABLE sessions (token_hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL) STRICT;`,
+  // Members and roles. Old one-PIN sessions are dropped: every screen signs in again once.
+  // A session is a signed-in screen (signed_by), plus who is using it right now (member_id or guest)
+  // and who unlocked admin settings (admin_id). Both fall back to Household when "until" passes.
+  `CREATE TABLE members (
+     id INTEGER PRIMARY KEY,
+     name TEXT NOT NULL,
+     role TEXT NOT NULL CHECK (role IN ('admin', 'adult', 'child')),
+     pin_hash TEXT,
+     pin_is_default INTEGER NOT NULL DEFAULT 0,
+     created_at INTEGER NOT NULL
+   ) STRICT;
+   DROP TABLE sessions;
+   CREATE TABLE sessions (
+     token_hash TEXT PRIMARY KEY,
+     expires_at INTEGER NOT NULL,
+     signed_by INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+     member_id INTEGER REFERENCES members(id) ON DELETE SET NULL,
+     guest INTEGER NOT NULL DEFAULT 0,
+     admin_id INTEGER REFERENCES members(id) ON DELETE SET NULL,
+     until INTEGER NOT NULL DEFAULT 0
+   ) STRICT;
+   CREATE INDEX sessions_signed_by ON sessions(signed_by);`,
 ];
 
 export function openDb(file) {

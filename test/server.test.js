@@ -3,14 +3,14 @@ import assert from 'node:assert/strict';
 import { request } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { openDb } from '../src/db.js';
-import { ensurePin } from '../src/auth.js';
+import { ensureSetup } from '../src/auth.js';
 import { createHub, hostAllowed } from '../src/server.js';
 import { createWeather } from '../src/weather.js';
 
 let server, base;
 before(async () => {
   const db = openDb(':memory:');
-  await ensurePin(db);
+  await ensureSetup(db);
   const weather = createWeather(db, async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ results: [{ name: 'Paris', country: 'France', latitude: 48.85341, longitude: 2.3488 }] }) }));
   server = createHub({ db, weather, publicDir: fileURLToPath(new URL('../public', import.meta.url)) });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -64,8 +64,12 @@ test('writes need JSON and a matching origin', async () => {
   assert.equal((await json('POST', '/api/session', { pin: 'x'.repeat(20_000) })).status, 413);
 });
 
-test('full first-run flow: 8888, forced change, new PIN, sign out', async () => {
-  assert.deepEqual(await (await fetch(base + '/api/me')).json(), { signedIn: false, mustChangePin: false });
+const get = (path, cookie) => fetch(base + path, { headers: { cookie } }).then(async (r) => ({ status: r.status, ...(await r.json().catch(() => ({}))) }));
+const call = async (method, path, body, cookie) => { const r = await json(method, path, body ?? {}, { cookie }); return { status: r.status, ...(r.status === 204 ? {} : await r.json().catch(() => ({}))) }; };
+let adminCookie;
+
+test('full first-run flow: 8888, forced change, new PIN', async () => {
+  assert.deepEqual(await (await fetch(base + '/api/me')).json(), { signedIn: false });
   assert.equal((await fetch(base + '/api/anything')).status, 401);
   assert.equal((await fetch(base + '/api/weather')).status, 401, 'weather needs sign-in');
 
@@ -79,27 +83,84 @@ test('full first-run flow: 8888, forced change, new PIN, sign out', async () => 
   assert.match(signIn.headers.get('set-cookie'), /HttpOnly; SameSite=Strict; Path=\//);
   const cookie = cookieOf(signIn);
 
-  assert.deepEqual(await (await fetch(base + '/api/me', { headers: { cookie } })).json(), { signedIn: true, mustChangePin: true });
+  const me = await get('/api/me', cookie);
+  assert.equal(me.mustChangePin, true);
+  assert.equal(me.profile.role, 'admin', 'the screen starts as whoever signed it in');
   assert.equal((await fetch(base + '/api/anything', { headers: { cookie } })).status, 403, 'everything else waits for the change');
-  assert.deepEqual(await (await json('PUT', '/api/pin', { current: '8888', next: '1234' }, { cookie })).json(), { error: 'weak_pin' });
-
-  const changed = await json('PUT', '/api/pin', { current: '8888', next: '4719' }, { cookie });
-  assert.equal(changed.status, 200);
-  assert.equal((await fetch(base + '/api/me', { headers: { cookie } }).then((r) => r.json())).signedIn, false, 'old cookie is dropped');
-  const fresh = cookieOf(changed);
-  assert.deepEqual(await (await fetch(base + '/api/me', { headers: { cookie: fresh } })).json(), { signedIn: true, mustChangePin: false });
-  assert.equal((await fetch(base + '/api/anything', { headers: { cookie: fresh } })).status, 404);
-
+  assert.equal((await call('POST', '/api/profile', { to: 'guest' }, cookie)).status, 403);
+  assert.equal((await call('PUT', '/api/pin', { memberId: me.setupMemberId, current: '8888', next: '1234' }, cookie)).error, 'weak_pin');
+  assert.equal((await call('PUT', '/api/pin', { memberId: me.setupMemberId, current: '8888', next: '4719' }, cookie)).status, 200);
+  assert.equal((await get('/api/me', cookie)).mustChangePin, false, 'this screen stays signed in');
   assert.equal((await json('POST', '/api/session', { pin: '8888' })).status, 401, 'setup PIN no longer works');
+  adminCookie = cookie;
+});
 
-  assert.equal((await fetch(base + '/api/weather/places?q=P', { headers: { cookie: fresh } })).status, 422);
-  const found = await (await fetch(base + '/api/weather/places?q=Paris', { headers: { cookie: fresh } })).json();
-  assert.deepEqual(found.places, [{ name: 'Paris', region: '', country: 'France', lat: 48.85, lon: 2.35 }]);
-  assert.equal((await json('PUT', '/api/weather', { units: 'K' }, { cookie: fresh })).status, 422);
-  assert.equal((await json('PUT', '/api/weather', { units: 'F' }, { cookie: fresh })).status, 200);
-  assert.equal((await fetch(base + '/api/weather', { headers: { cookie: fresh } }).then((r) => r.json())).units, 'F');
-  const out = await json('DELETE', '/api/session', {}, { cookie: fresh });
+test('settings need an admin PIN on top of the profile', async () => {
+  const cookie = adminCookie;
+  assert.equal((await get('/api/weather', cookie)).status, 200, 'anyone signed in sees the weather');
+  assert.equal((await get('/api/weather/places?q=Paris', cookie)).error, 'admin_required');
+  assert.equal((await call('PUT', '/api/weather', { units: 'F' }, cookie)).error, 'admin_required');
+  assert.equal((await call('POST', '/api/admin', { pin: '1111' }, cookie)).error, 'wrong_pin');
+  assert.equal((await call('POST', '/api/admin', { pin: '4719' }, cookie)).status, 200);
+  assert.equal((await get('/api/me', cookie)).admin, true);
+
+  assert.equal((await get('/api/weather/places?q=P', cookie)).status, 422);
+  assert.deepEqual((await get('/api/weather/places?q=Paris', cookie)).places, [{ name: 'Paris', region: '', country: 'France', lat: 48.85, lon: 2.35 }]);
+  assert.equal((await call('PUT', '/api/weather', { units: 'K' }, cookie)).status, 422);
+  assert.equal((await call('PUT', '/api/weather', { units: 'F' }, cookie)).status, 200);
+  assert.equal((await get('/api/weather', cookie)).units, 'F');
+});
+
+test('members, their PINs and switching who uses the screen', async () => {
+  const cookie = adminCookie;
+  const sam = (await call('POST', '/api/members', { name: 'Sam', role: 'adult' }, cookie)).member;
+  const mia = (await call('POST', '/api/members', { name: 'Mia', role: 'child' }, cookie)).member;
+  assert.equal(sam.pin, 'unset');
+  assert.equal((await call('POST', '/api/members', { name: '', role: 'adult' }, cookie)).error, 'bad_name');
+
+  assert.equal((await call('PUT', `/api/members/${sam.id}/pin`, { next: '5820' }, cookie)).status, 200);
+  assert.equal((await call('PUT', `/api/members/${sam.id}/pin`, { next: '6031' }, cookie)).error, 'pin_exists');
+  assert.equal((await call('PATCH', '/api/members/999', { name: 'X' }, cookie)).status, 404);
+
+  // A child switches with a tap and loses admin; settings close.
+  assert.equal((await call('POST', '/api/profile', { to: mia.id }, cookie)).profile.name, 'Mia');
+  const asMia = await get('/api/me', cookie);
+  assert.equal(asMia.admin, false);
+  assert.equal((await call('POST', '/api/members', { name: 'Zed', role: 'adult' }, cookie)).error, 'admin_required');
+
+  // An adult needs their own PIN, not someone else's.
+  assert.equal((await call('POST', '/api/profile', { to: sam.id, pin: '4719' }, cookie)).error, 'wrong_pin');
+  assert.equal((await call('POST', '/api/profile', { to: sam.id, pin: '5820' }, cookie)).profile.name, 'Sam');
+  assert.equal((await call('POST', '/api/profile', { to: 'guest' }, cookie)).profile.kind, 'guest');
+  assert.equal((await call('POST', '/api/profile', { to: 'household' }, cookie)).profile.kind, 'household');
+
+  // Sam's PIN signs in another screen; clearing it signs that screen out.
+  const samScreen = cookieOf(await json('POST', '/api/session', { pin: '5820' }));
+  assert.equal((await get('/api/me', samScreen)).profile.name, 'Sam');
+  await call('POST', '/api/admin', { pin: '4719' }, cookie);
+  assert.equal((await call('DELETE', `/api/members/${sam.id}/pin`, {}, cookie)).status, 200);
+  assert.equal((await get('/api/me', samScreen)).signedIn, false);
+  assert.equal((await call('POST', '/api/profile', { to: sam.id, pin: '5820' }, cookie)).error, 'no_pin');
+
+  // Removing a member; admins can't be removed or demoted away.
+  const [admin] = (await get('/api/me', cookie)).members;
+  assert.equal((await call('PATCH', `/api/members/${admin.id}`, { role: 'adult' }, cookie)).error, 'last_admin');
+  assert.equal((await call('DELETE', `/api/members/${admin.id}`, {}, cookie)).error, 'self');
+  const left = await call('DELETE', `/api/members/${mia.id}`, {}, cookie);
+  assert.deepEqual(left.members.map((m) => m.name), ['Admin', 'Sam']);
+  assert.equal((await call('PATCH', `/api/members/${sam.id}`, { name: 'Samantha' }, cookie)).members[1].name, 'Samantha');
+});
+
+test('changing your own PIN needs the current one and signs out its other screens', async () => {
+  const [admin] = (await get('/api/me', adminCookie)).members;
+  const other = cookieOf(await json('POST', '/api/session', { pin: '4719' }));
+  assert.equal((await call('PUT', '/api/pin', { memberId: admin.id, current: '0000', next: '6031' }, adminCookie)).error, 'wrong_pin');
+  assert.equal((await call('PUT', '/api/pin', { memberId: admin.id, current: '4719', next: '6031' }, adminCookie)).status, 200);
+  assert.equal((await get('/api/me', other)).signedIn, false);
+  assert.equal((await get('/api/me', adminCookie)).signedIn, true);
+
+  const out = await json('DELETE', '/api/session', {}, { cookie: adminCookie });
   assert.equal(out.status, 204);
   assert.match(out.headers.get('set-cookie'), /Max-Age=0/);
-  assert.equal((await fetch(base + '/api/me', { headers: { cookie: fresh } }).then((r) => r.json())).signedIn, false);
+  assert.equal((await get('/api/me', adminCookie)).signedIn, false);
 });

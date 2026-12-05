@@ -10,6 +10,8 @@ const FIRST_LOCK_MS = 30_000;
 // Doubling stops here so someone on the network can't lock the family out for hours.
 const MAX_LOCK_MS = 15 * 60_000;
 export const SESSION_MS = 30 * 24 * 3600_000;
+// A shared screen goes back to Household after two minutes without a touch.
+export const PROFILE_MS = 2 * 60_000;
 const SCRYPT = { N: 2 ** 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
 
 // Returns null when the PIN is acceptable, otherwise an error code the app shows in words.
@@ -23,31 +25,26 @@ export function pinProblem(pin) {
   return null;
 }
 
-async function hashPin(pin) {
+export async function hashPin(pin) {
   const salt = randomBytes(16);
   const hash = await scryptAsync(pin, salt, 32, SCRYPT);
   return `scrypt$${salt.toString('base64')}$${hash.toString('base64')}`;
 }
 
 async function pinMatches(pin, stored) {
+  if (!stored) return false;
   const [, salt, hash] = stored.split('$');
   const expected = Buffer.from(hash, 'base64');
   const actual = await scryptAsync(pin, Buffer.from(salt, 'base64'), expected.length, SCRYPT);
   return timingSafeEqual(actual, expected);
 }
 
-export async function ensurePin(db) {
-  if (getSetting(db, 'pin_hash')) return;
-  setSetting(db, 'pin_hash', await hashPin(DEFAULT_PIN));
-  setSetting(db, 'pin_is_default', 1);
-}
-
-export const isDefaultPin = (db) => getSetting(db, 'pin_is_default') === '1';
-
 const lockedFor = (db, now) => Math.max(0, Number(getSetting(db, 'pin_locked_until') ?? 0) - now);
 
-// Counts the try before the slow hash runs, so parallel guesses can't slip past the limit.
-export async function checkPin(db, pin, now = Date.now()) {
+// One lockout for the whole hub, shared by every keypad: guessing can't be spread across members.
+// The try is counted before the slow hash runs, so parallel guesses can't slip past the limit.
+// Resolves { ok: true, member } with the first candidate whose PIN matches.
+export async function checkPin(db, pin, candidates, now = Date.now()) {
   const wait = lockedFor(db, now);
   if (wait) return { ok: false, retryAfter: Math.ceil(wait / 1000) };
   const fails = Number(getSetting(db, 'pin_fails') ?? 0) + 1;
@@ -58,53 +55,100 @@ export async function checkPin(db, pin, now = Date.now()) {
     setSetting(db, 'pin_locked_until', now + Math.min(FIRST_LOCK_MS * 2 ** (level - 1), MAX_LOCK_MS));
     setSetting(db, 'pin_fails', 0);
   }
-  if (typeof pin === 'string' && pin.length <= 8 && await pinMatches(pin, getSetting(db, 'pin_hash'))) {
-    for (const key of ['pin_fails', 'pin_lock_level', 'pin_locked_until']) setSetting(db, key, 0);
-    return { ok: true };
+  if (typeof pin === 'string' && /^\d{1,8}$/.test(pin)) {
+    for (const member of candidates) {
+      if (await pinMatches(pin, member.pin_hash)) {
+        for (const key of ['pin_fails', 'pin_lock_level', 'pin_locked_until']) setSetting(db, key, 0);
+        return { ok: true, member };
+      }
+    }
   }
   const left = lockedFor(db, now);
   return left ? { ok: false, retryAfter: Math.ceil(left / 1000) } : { ok: false, triesLeft: MAX_TRIES - fails };
 }
 
-// Changing the PIN signs out every other screen and phone.
-export async function changePin(db, next) {
-  const problem = pinProblem(next);
-  if (problem) return problem;
-  const hash = await hashPin(next);
-  db.exec('BEGIN');
-  try {
-    setSetting(db, 'pin_hash', hash);
-    setSetting(db, 'pin_is_default', 0);
-    db.prepare('DELETE FROM sessions').run();
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
+// A new hub, or one upgrading from the single household PIN, gets its first admin here.
+// If somehow no admin has a PIN left, the setup PIN comes back so the home is never locked out.
+export async function ensureSetup(db, now = Date.now()) {
+  const members = db.prepare('SELECT COUNT(*) AS n FROM members').get().n;
+  if (!members) {
+    const old = getSetting(db, 'pin_hash');
+    const isDefault = old ? getSetting(db, 'pin_is_default') === '1' : true;
+    db.prepare('INSERT INTO members (name, role, pin_hash, pin_is_default, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run('Admin', 'admin', old ?? await hashPin(DEFAULT_PIN), isDefault ? 1 : 0, now);
+    db.prepare("DELETE FROM settings WHERE key IN ('pin_hash', 'pin_is_default')").run();
+    return;
   }
-  return null;
+  const withPin = db.prepare("SELECT COUNT(*) AS n FROM members WHERE role = 'admin' AND pin_hash IS NOT NULL").get().n;
+  if (withPin) return;
+  const first = db.prepare("SELECT id FROM members WHERE role = 'admin' ORDER BY id LIMIT 1").get()
+    ?? db.prepare('SELECT id FROM members ORDER BY id LIMIT 1').get();
+  db.prepare("UPDATE members SET role = 'admin', pin_hash = ?, pin_is_default = 1 WHERE id = ?").run(await hashPin(DEFAULT_PIN), first.id);
 }
+
+export const setupPending = (db) => !!db.prepare('SELECT 1 FROM members WHERE pin_is_default = 1').get();
 
 // Only a hash of the token is stored, so a copied database file can't be used to sign in.
 const tokenHash = (token) => createHash('sha256').update(token).digest('base64');
 
-export function createSession(db, now = Date.now()) {
+// The screen starts as the person who signed it in, then falls back to Household like any switch.
+export function createSession(db, member, now = Date.now()) {
   const token = randomBytes(32).toString('base64url');
-  db.prepare('INSERT INTO sessions (token_hash, expires_at) VALUES (?, ?)').run(tokenHash(token), now + SESSION_MS);
+  db.prepare('INSERT INTO sessions (token_hash, expires_at, signed_by, member_id, until) VALUES (?, ?, ?, ?, ?)')
+    .run(tokenHash(token), now + SESSION_MS, member.id, member.id, now + PROFILE_MS);
   return token;
 }
 
 // Sliding expiry: a screen in daily use stays signed in, one left unused for 30 days does not.
-export function hasSession(db, token, now = Date.now()) {
-  if (!token) return false;
+export function getSession(db, token, now = Date.now()) {
+  if (!token) return null;
   db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now);
-  const row = db.prepare('SELECT expires_at FROM sessions WHERE token_hash = ?').get(tokenHash(token));
-  if (!row) return false;
+  const row = db.prepare('SELECT * FROM sessions WHERE token_hash = ?').get(tokenHash(token));
+  if (!row) return null;
   if (row.expires_at - now < SESSION_MS - 24 * 3600_000) {
-    db.prepare('UPDATE sessions SET expires_at = ? WHERE token_hash = ?').run(now + SESSION_MS, tokenHash(token));
+    db.prepare('UPDATE sessions SET expires_at = ? WHERE token_hash = ?').run(now + SESSION_MS, row.token_hash);
   }
-  return true;
+  return row;
+}
+
+// Who is using this screen right now, read fresh from the members table on every request,
+// so a role change or removal takes effect at once.
+export function whoIs(db, session, now = Date.now()) {
+  const live = session.until > now;
+  const get = (id) => (live && id ? db.prepare('SELECT id, name, role FROM members WHERE id = ?').get(id) : undefined);
+  const member = get(session.member_id);
+  const admin = get(session.admin_id);
+  return {
+    profile: member ? { kind: 'member', ...member } : live && session.guest ? { kind: 'guest', role: 'guest' } : { kind: 'household', role: 'household' },
+    admin: admin?.role === 'admin' ? admin : null,
+    elevated: !!(member || admin || (live && session.guest)),
+  };
+}
+
+export function setProfile(db, session, { memberId = null, guest = false }, now = Date.now()) {
+  const keep = memberId !== null || guest;
+  db.prepare('UPDATE sessions SET member_id = ?, guest = ?, admin_id = NULL, until = ? WHERE token_hash = ?')
+    .run(memberId, guest ? 1 : 0, keep ? now + PROFILE_MS : 0, session.token_hash);
+}
+
+export function unlockAdmin(db, session, admin, now = Date.now()) {
+  db.prepare('UPDATE sessions SET admin_id = ?, until = ? WHERE token_hash = ?').run(admin.id, now + PROFILE_MS, session.token_hash);
+}
+
+// A touch on the screen keeps the current person (and admin) for another two minutes.
+export function touch(db, session, now = Date.now()) {
+  if (session.until > now) db.prepare('UPDATE sessions SET until = ? WHERE token_hash = ?').run(now + PROFILE_MS, session.token_hash);
 }
 
 export function deleteSession(db, token) {
   if (token) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash(token));
+}
+
+// After a PIN changes or is cleared: screens that PIN signed in are signed out (except this one),
+// and any screen showing that person goes back to Household.
+export function forgetMember(db, memberId, keepToken) {
+  const keep = keepToken ? tokenHash(keepToken) : '';
+  db.prepare('DELETE FROM sessions WHERE signed_by = ? AND token_hash <> ?').run(memberId, keep);
+  db.prepare('UPDATE sessions SET member_id = NULL, until = 0 WHERE member_id = ? AND token_hash <> ?').run(memberId, keep);
+  db.prepare('UPDATE sessions SET admin_id = NULL WHERE admin_id = ? AND token_hash <> ?').run(memberId, keep);
 }
