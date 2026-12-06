@@ -127,6 +127,19 @@ const MIGRATIONS = [
    ) STRICT;
    CREATE INDEX todos_by_list ON todos (list_id, done_at);
    CREATE INDEX todos_by_due ON todos (due) WHERE done_at IS NULL;`,
+  // Notes kept on the hub: typed text, or handwriting saved as pen strokes (not pictures). The household's
+  // (owner_id NULL) and each member's own. One pinned note per owner shows on Now.
+  `CREATE TABLE notes (
+     id INTEGER PRIMARY KEY,
+     owner_id INTEGER REFERENCES members(id) ON DELETE CASCADE,
+     kind TEXT NOT NULL CHECK (kind IN ('text', 'ink')),
+     body TEXT NOT NULL,
+     pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+     created_by INTEGER REFERENCES members(id) ON DELETE SET NULL,
+     created_at INTEGER NOT NULL,
+     updated_at INTEGER NOT NULL
+   ) STRICT;
+   CREATE INDEX notes_by_owner ON notes (owner_id, updated_at);`,
 ];
 
 export function openDb(file) {

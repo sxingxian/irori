@@ -22,6 +22,7 @@
    <a href="#now" data-view="now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg>Now</a>
    <a href="#calendar" data-view="calendar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Calendar</a>
    <a href="#todo" data-view="todo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6l2 2 3-3M4 13l2 2 3-3M12 7h8M12 14h8M12 20h8"/></svg>To-do</a>
+   <a href="#notes" data-view="notes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20c3-1 4-5 7-5s2 4 5 4 4-3 4-3"/><path d="M14 4l5 5-8 8H6v-5z"/></svg>Notes</a>
    <a href="#settings" data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></svg>Settings</a>
   </nav>
   <button class="prof" id="prof" type="button" aria-haspopup="dialog"><span class="av" id="profAv" aria-hidden="true"></span><span id="profName">Household</span></button>
@@ -46,6 +47,10 @@
       <div class="cardh"><h2 id="todayT">Today</h2><a class="pill ib" href="#todo" aria-label="All to-dos" title="All to-dos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6l6 6-6 6"/></svg></a></div>
       <div id="todayList"></div>
       <nav class="pager" id="todayPager" aria-label="Today pages"></nav>
+     </section>
+     <section class="gl pad pinned" id="pinCard" aria-labelledby="pinT" hidden>
+      <div class="pinbox" id="pinBox"></div>
+      <div><h2 id="pinT">Pinned note</h2><p class="meta" id="pinMeta"></p><a class="pill" href="#notes" id="pinGo">Open notes</a></div>
      </section>
     </div>
    </div>
@@ -74,6 +79,39 @@
      <h3 id="doneH" hidden></h3>
      <div class="tds" id="todoDone"></div>
      <nav class="pager" id="donePager" aria-label="Done pages" hidden></nav>
+    </section>
+   </div>
+  </section>
+
+  <section class="view" id="v-notes" aria-labelledby="notesT">
+   <div class="vh"><div><h1 id="notesT">Notes</h1><p>Write with a finger or a stylus, or type. Notes stay on the hub. Pin one to Now.</p></div></div>
+   <div class="notes">
+    <section class="gl pad" aria-label="Note">
+     <div class="tools" id="tools">
+      <div class="tabs" role="group" aria-label="Note type"><button class="pill" type="button" data-mode="ink" aria-pressed="true">Write</button><button class="pill" type="button" data-mode="text" aria-pressed="false">Type</button></div>
+      <div class="acts tight pen" role="toolbar" aria-label="Pen" id="pen">
+       <button class="dotb" type="button" data-c="ink" aria-pressed="true" aria-label="Ink pen" title="Ink"><i class="c-ink"></i></button>
+       <button class="dotb" type="button" data-c="lamp" aria-pressed="false" aria-label="Yellow pen" title="Yellow"><i class="c-lamp"></i></button>
+       <button class="dotb" type="button" data-c="alert" aria-pressed="false" aria-label="Red pen" title="Red"><i class="c-alert"></i></button>
+       <button class="pill" type="button" data-w="1" aria-pressed="true">Fine</button>
+       <button class="pill" type="button" data-w="2" aria-pressed="false">Bold</button>
+       <button class="pill" type="button" id="eraser" aria-pressed="false">Eraser</button>
+       <button class="pill ib" type="button" id="undo" aria-label="Undo" title="Undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button>
+       <button class="pill ib" type="button" id="clearPad" aria-label="Clear the page" title="Clear the page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg></button>
+      </div>
+     </div>
+     <div class="board" id="board"><canvas id="pad" aria-label="Handwriting area"></canvas><textarea class="f" id="noteTx" maxlength="2000" placeholder="Type a note" aria-label="Typed note" hidden></textarea></div>
+     <div class="acts">
+      <button class="pill solid" type="button" id="saveNote">Save note</button>
+      <button class="pill chip" type="button" id="noteMine" aria-pressed="false" hidden>Only me</button>
+      <button class="pill ib" type="button" id="noteRemove" aria-label="Remove this note" title="Remove" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg></button>
+     </div>
+     <p class="meta" id="noteState"></p>
+    </section>
+    <section class="gl pad" aria-labelledby="savedT">
+     <div class="cardh"><h2 id="savedT">Saved</h2><button class="pill" type="button" id="newNote">New</button></div>
+     <div class="thumbs" id="thumbs"></div>
+     <nav class="pager" id="notesPager" aria-label="Note pages" hidden></nav>
     </section>
    </div>
   </section>

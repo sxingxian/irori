@@ -333,6 +333,23 @@ test('to-do lists follow the profile on the screen, and Today shows what’s due
   assert.equal((await call('DELETE', `/api/lists/${list.list.id}`, {}, cookie)).status, 200);
 });
 
+test('notes take handwriting bigger than other requests, up to a limit', async () => {
+  const cookie = adminCookie;
+  await call('POST', '/api/profile', { to: 'household' }, cookie);
+  const p = Array.from({ length: 6000 }, (_, i) => i % 1000);
+  const big = await call('POST', '/api/notes', { kind: 'ink', strokes: [{ c: 'ink', w: 1, p }] }, cookie);
+  assert.equal(big.status, 201, 'about 25 KB of strokes');
+  assert.equal((await call('PUT', `/api/notes/${big.note.id}/pin`, { pinned: true }, cookie)).note.pinned, true);
+  assert.equal((await get('/api/notes/pinned', cookie)).note.id, big.note.id);
+  const huge = Array.from({ length: 70 }, () => ({ c: 'ink', w: 1, p: Array.from({ length: 1200 }, () => 999) }));
+  assert.equal((await call('POST', '/api/notes', { kind: 'ink', strokes: huge }, cookie)).status, 413);
+  assert.equal((await call('POST', '/api/lists', { name: 'x'.repeat(20_000) }, cookie)).status, 413, 'other requests keep the small limit');
+  await call('POST', '/api/profile', { to: 'guest' }, cookie);
+  assert.equal((await get('/api/notes/pinned', cookie)).note, null);
+  await call('POST', '/api/profile', { to: 'household' }, cookie);
+  assert.equal((await call('DELETE', `/api/notes/${big.note.id}`, {}, cookie)).status, 200);
+});
+
 test('changing your own PIN needs the current one and signs out its other screens', async () => {
   const [admin] = (await get('/api/me', adminCookie)).members;
   const other = cookieOf(await json('POST', '/api/session', { pin: '4719' }));
