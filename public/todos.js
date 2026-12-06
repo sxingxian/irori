@@ -18,6 +18,7 @@ const MSG = {
   microsoft_unreachable: 'Microsoft To Do didn’t answer, so nothing changed. Try again in a minute.',
   notion_unreachable: 'Notion didn’t answer, so nothing changed. Try again in a minute.',
   notion_not_shared: 'Notion no longer shares this list with irori. Share it again in Notion, or unlink it in Settings.',
+  notion_refused: 'Notion refused the change. The list may have changed there; it refreshes within 5 minutes.',
   notion_no_date: 'This Notion database has no date column, so it can’t hold a due day.',
   notion_not_a_list: 'This Notion database no longer has a done checkbox or status. Unlink it in Settings.',
   vault_locked: 'Saved keys are locked on the hub, so linked lists can’t change. An admin can fix it in Settings, Security.',

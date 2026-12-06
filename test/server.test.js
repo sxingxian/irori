@@ -319,7 +319,7 @@ test('linked lists: managed like linked calendars, and a to-do is changed at its
   assert.equal((await call('POST', '/api/listlinks/google/start', { owner: 'home' }, cookie)).status, 404, 'not built yet');
   assert.equal((await call('POST', '/api/listlinks', { owner: 'home', name: 'x', url: 'https://example.com/a.ics' }, cookie)).status, 404, 'no ICS for lists');
   assert.equal((await call('POST', '/api/listlinks/notion/start', { owner: 'home', token: 'not-a-key' }, cookie)).error, 'bad_notion_key', 'checked before anything is sent to Notion');
-  assert.deepEqual((await get('/api/notelinks?owner=home', cookie)).ready, { microsoft: false });
+  assert.deepEqual((await get('/api/notelinks?owner=home', cookie)).ready, { microsoft: false, notion: true });
   assert.equal((await call('POST', '/api/notelinks/microsoft/start', { owner: 'home' }, cookie)).error, 'no_app_key');
   assert.equal((await call('POST', '/api/notelinks/microsoft/allow', { owner: 'home', flowId: 'x' }, cookie)).status, 404, 'nothing to allow: linked notes are two-way from the first sign-in');
   assert.equal((await call('POST', '/api/notelinks/1/write', { owner: 'home', on: true }, cookie)).status, 404);

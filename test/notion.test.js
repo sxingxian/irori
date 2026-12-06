@@ -6,6 +6,8 @@ import { createVault } from '../src/vault.js';
 import { createNotion, schemaOf } from '../src/notion.js';
 import { createListLinks } from '../src/listlinks.js';
 import { listsFor, listTodos } from '../src/todos.js';
+import { createNoteLinks } from '../src/notelinks.js';
+import { listNotes } from '../src/notes.js';
 
 const KEY = 'ntn_abcdefghijklmnopqrstuvwxyz0123';
 const res = (status, data, headers = {}) => ({ ok: status < 400, status, headers: new Headers(headers), json: async () => data });
@@ -84,4 +86,52 @@ test('a pasted Notion key is checked, kept sealed, and lists sync both ways', as
   assert.equal((await ll.writeTodo(projects.id, 'update', 'q1', { due: '2026-12-11' })).error, 'notion_no_date');
   assert.deepEqual(await ll.writeTodo(chores.id, 'remove', 'r2', {}), { remoteId: 'r2' }, 'already gone there is fine');
   assert.deepEqual(f.sent.at(-1).body, { in_trash: true });
+});
+
+test('pages inside a picked Notion page become notes, edited back as markdown', async () => {
+  const db = openDb(':memory:');
+  const vault = createVault(db, randomBytes(32));
+  const sent = [];
+  let edited = '2026-12-01T00:00:00.000Z';
+  const fetch = async (url, opts) => {
+    url = String(url);
+    const body = opts.body ? JSON.parse(opts.body) : null;
+    sent.push({ url, method: opts.method, body });
+    const u = new URL(url);
+    if (u.pathname === '/v1/users/me') return res(200, { bot: { workspace_name: 'Tan family' } });
+    if (u.pathname === '/v1/search') return res(200, { results: [
+      { id: 'home', parent: { type: 'workspace' }, properties: { title: { type: 'title', title: title('Home notes') } } },
+      { id: 'row', parent: { type: 'data_source_id' }, properties: { Name: { type: 'title', title: title('A database row') } } },
+    ] });
+    if (u.pathname === '/v1/blocks/home/children') return res(200, { results: [{ type: 'paragraph', id: 'b0' }, { type: 'child_page', id: 'p1' }, { type: 'child_page', id: 'p2' }] });
+    if (u.pathname === '/v1/pages/p1') return res(200, { id: 'p1', last_edited_time: edited, properties: { title: { type: 'title', title: title('Wifi') } } });
+    if (u.pathname === '/v1/pages/p2') return res(200, { id: 'p2', last_edited_time: '2026-11-01T00:00:00.000Z', properties: { title: { type: 'title', title: title('Boiler') } } });
+    if (u.pathname === '/v1/pages/p1/markdown') return opts.method === 'PATCH' ? res(200, {}) : res(200, { markdown: 'Name: **tan-home**', truncated: false, unknown_block_ids: [] });
+    if (u.pathname === '/v1/pages/p2/markdown') return res(200, { markdown: 'Manual\n<page url="x">Parts</page>\nCall {color="red"}', truncated: false, unknown_block_ids: [] });
+    return res(404, {});
+  };
+  const notion = createNotion({ kind: 'notes', fetch, wait: async () => {}, now: () => Date.parse('2026-12-06T00:00:00Z') });
+  const nl = createNoteLinks(db, vault, { tz: 'Asia/Singapore', providers: { notion } });
+  const flow = await notion.start('home', { token: KEY });
+  assert.deepEqual(flow.calendars.map((c) => c.name), ['Home notes'], 'database rows are not offered');
+  assert.equal((await nl.addAccount({ provider: 'notion', owner: 'home', flowId: flow.flowId, remoteIds: ['home'] })).added, 1);
+
+  const admin = { kind: 'member', id: null, role: 'admin' };
+  const [wifi, boiler] = listNotes(db, admin).notes;
+  assert.equal(wifi.text, 'Wifi\n\nName: **tan-home**');
+  assert.equal(wifi.by, 'Notion');
+  assert.equal(wifi.canWrite, true);
+  assert.equal(boiler.text, 'Boiler\n\nManual\nParts\nCall', 'tags are dropped from what is shown');
+  assert.equal(boiler.canWrite, false, 'a page with a sub-page or colour would lose it, so it is read-only');
+
+  const src = db.prepare('SELECT id FROM note_sources').get().id;
+  const before = sent.length;
+  await nl.sync('home', src);
+  assert.ok(!sent.slice(before).some((x) => x.url.endsWith('/markdown')), 'unchanged pages are not fetched again');
+
+  await nl.writeNote(src, 'p1', 'Wi-fi\n\nName: **tan-home**\nKey: on the router');
+  const [md, ttl] = sent.slice(-2);
+  assert.deepEqual(md.body, { type: 'replace_content', markdown_version: 'v2', replace_content: { new_str: 'Name: **tan-home**\nKey: on the router' } });
+  assert.deepEqual(ttl.body, { properties: { title: { title: [{ text: { content: 'Wi-fi' } }] } } });
+  assert.ok(!md.body.replace_content.allow_deleting_content, 'never allowed to delete sub-pages there');
 });

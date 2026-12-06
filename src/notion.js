@@ -1,5 +1,6 @@
 // Notion, linked with the home's own internal integration key: someone makes an integration in their
-// Notion workspace, pastes its key here, and shares with it only the databases irori should see. There is
+// Notion workspace, pastes its key here, and shares with it only the databases or pages irori should see.
+// kind 'lists': each picked database is a to-do list. kind 'notes': the pages inside each picked page are notes. There is
 // no sign-in code; the key works until it's removed here or the integration is deleted in Notion.
 // The key is kept in the vault like a refresh token and is never sent back to a screen.
 import { homeClock } from './oauthdevice.js';
@@ -9,6 +10,7 @@ const VERSION = '2026-03-11';
 const KEY = /^(ntn_|secret_)[A-Za-z0-9]{20,80}$/;
 const MAX_FLOWS = 20;
 const FLOW_MS = 10 * 60_000;
+const MAX_PAGES = 50; // newest pages shown per picked page, as with OneNote
 const fail = (code) => Object.assign(new Error(code), { code });
 const plain = (rich) => (Array.isArray(rich) ? rich.map((r) => r?.plain_text ?? '').join('') : '');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -30,7 +32,7 @@ export function schemaOf(properties = {}) {
   return { title, status: status.name, date, doneIds: done, doneName: firstOf(groups.find((g) => /complete/i.test(g.name))), openName: firstOf(groups[0]) };
 }
 
-export function createNotion({ fetch = globalThis.fetch, now = () => Date.now(), wait = sleep } = {}) {
+export function createNotion({ kind = 'lists', fetch = globalThis.fetch, now = () => Date.now(), wait = sleep } = {}) {
   const flows = new Map(); // id -> { owner, token, email, calendars, expires }
 
   // Only api.notion.com. A busy Notion (429 or 529) is waited out a few times, as long as it asks for.
@@ -48,17 +50,23 @@ export function createNotion({ fetch = globalThis.fetch, now = () => Date.now(),
       if (res.status === 403) throw fail('no_write_access');
       if (method === 'PATCH' && body?.in_trash && res.status === 404) return {}; // already gone there
       if (res.status === 404) throw fail('notion_not_shared');
+      if (res.status === 400) throw fail('notion_refused'); // e.g. the page changed there since the last sync
       if (!res.ok) throw fail('notion_unreachable');
       return res.json();
     }
   }
 
+  // What can be picked: databases that work as a list, or pages that aren't rows of a database.
   async function lists(token) {
     const out = [];
     let cursor;
     for (let i = 0; i < 5; i++) {
-      const r = await call(token, 'POST', '/v1/search', { filter: { property: 'object', value: 'data_source' }, page_size: 100, ...(cursor ? { start_cursor: cursor } : {}) });
-      for (const d of r.results ?? []) if (d.id && schemaOf(d.properties)) out.push({ remoteId: String(d.id), name: plain(d.title).trim().slice(0, 40) || 'Untitled', primary: false });
+      const r = await call(token, 'POST', '/v1/search', { filter: { property: 'object', value: kind === 'notes' ? 'page' : 'data_source' }, page_size: 100, ...(cursor ? { start_cursor: cursor } : {}) });
+      for (const d of r.results ?? []) {
+        if (!d.id || d.in_trash) continue;
+        if (kind === 'notes' ? !['workspace', 'page_id', 'block_id'].includes(d.parent?.type) : !schemaOf(d.properties)) continue;
+        out.push({ remoteId: String(d.id), name: (kind === 'notes' ? titleOf(d) : plain(d.title).trim()).slice(0, 40) || 'Untitled', primary: false });
+      }
       if (!r.has_more || !r.next_cursor) break;
       cursor = r.next_cursor;
     }
@@ -134,12 +142,60 @@ export function createNotion({ fetch = globalThis.fetch, now = () => Date.now(),
     return { remoteId: r.id ? String(r.id) : pageId ?? null, refresh: null };
   }
 
+  // ---- notes: the newest pages inside a picked page, as Notion markdown with the title as the first line.
+  // A page is fetched again only when it changed there. Notion rounds edit times to the minute, so a
+  // page changed in the last two minutes is always fetched again.
+  async function pages(token, parentId, known) {
+    // shortcut: only the first 100 blocks of the picked page are looked at, so a sub-page further down
+    // than that isn't shown. Enough for a page kept as a notebook; paging here would multiply the calls.
+    const r = await call(token, 'GET', `/v1/blocks/${encodeURIComponent(parentId)}/children?page_size=100`);
+    const kids = (r.results ?? []).filter((b) => b.type === 'child_page' && b.id && !b.in_trash).map((b) => String(b.id));
+    const metas = [];
+    for (const id of kids) metas.push(await call(token, 'GET', `/v1/pages/${encodeURIComponent(id)}`));
+    metas.sort((a, b) => (Date.parse(b.last_edited_time) || 0) - (Date.parse(a.last_edited_time) || 0));
+    const out = [];
+    for (const pg of metas.slice(0, MAX_PAGES)) {
+      if (!pg.id || pg.in_trash) continue;
+      const at = Date.parse(pg.last_edited_time) || 0;
+      if (known?.get(String(pg.id)) === at && at < now() - 2 * 60_000) { out.push({ remoteId: String(pg.id), at, text: null }); continue; }
+      const md = await call(token, 'GET', `/v1/pages/${encodeURIComponent(pg.id)}/markdown?markdown_version=v2`);
+      const body = String(md.markdown ?? '');
+      // Plain markdown can go back whole. Anything Notion writes as a tag (a sub-page, a database, a
+      // colour, a block it couldn't load) would be lost, so those pages are read-only here.
+      const whole = !md.truncated && !(md.unknown_block_ids?.length) && !/<[a-z/!]|\{[a-z-]+=/i.test(body);
+      out.push({ remoteId: String(pg.id), at, text: [titleOf(pg), whole ? body.trim() : readable(body)].filter(Boolean).join('\n\n'), locked: !whole });
+    }
+    return out;
+  }
+  // The first line is the title, the rest is the page. Notion refuses to delete sub-pages or databases on
+  // its own, which only read-only pages have.
+  async function writePage(token, pageId, v) {
+    const [first, ...rest] = String(v.text).split('\n');
+    await call(token, 'PATCH', `/v1/pages/${encodeURIComponent(pageId)}/markdown`, { type: 'replace_content', markdown_version: 'v2', replace_content: { new_str: rest.join('\n').replace(/^\n+/, '') } });
+    await call(token, 'PATCH', `/v1/pages/${encodeURIComponent(pageId)}`, { properties: { title: { title: [{ text: { content: first.trim().slice(0, 2000) } }] } } });
+    return { remoteId: pageId, refresh: null };
+  }
+
+  if (kind === 'notes') {
+    return {
+      name: 'notion', start, poll, take,
+      events: async (token, pageId, known) => ({ events: await pages(token, pageId, known), refresh: null }),
+      write: (token, action, _pageId, notePageId, v) => (action === 'update' ? writePage(token, notePageId, v) : Promise.reject(fail('read_only'))),
+      appStatus: () => ({ saved: true }),
+      revoke: async () => {},
+    };
+  }
   return {
     name: 'notion', start, poll, take, events, write,
     appStatus: () => ({ saved: true }), // each link brings its own key
     revoke: async () => {}, // the key stops working when the integration is deleted in Notion
   };
 }
+
+// A page's title, whatever its title column is called.
+const titleOf = (pg) => plain(Object.values(pg.properties ?? {}).find((p) => p?.type === 'title')?.title).trim();
+// Markdown that can't go back whole, made readable: tags dropped (their text kept), colour marks removed.
+const readable = (md) => md.replace(/<[^>]*>/g, '').replace(/\{[a-z-]+="[^"]*"\}/gi, '').replace(/\n{3,}/g, '\n\n').trim();
 
 // A Notion date is a day ("2026-12-10") or a moment with its offset; a moment becomes the home's day.
 function dayOf(start, tz) {

@@ -42,12 +42,14 @@ export function cleanStrokes(v) {
   return out.some((s) => !s.e) ? out : null; // an eraser alone writes nothing
 }
 
-// A linked note (from OneNote) can be edited here, unless it was too long to keep whole; it's removed only there.
+// A linked note (from OneNote or Notion) can be edited here, unless it can't be kept whole; it's removed only there.
+const SERVICE = { microsoft_notes: 'OneNote', notion_notes: 'Notion' };
 function view(db, n, profile) {
   const by = n.created_by ? db.prepare('SELECT name FROM members WHERE id = ?').get(n.created_by)?.name : null;
   const linked = n.source_id !== null;
+  const service = linked ? SERVICE[db.prepare('SELECT a.provider FROM note_sources s JOIN accounts a ON a.id = s.account_id WHERE s.id = ?').get(n.source_id)?.provider] ?? 'Linked' : null;
   return {
-    id: n.id, kind: n.kind, mine: n.owner_id !== null, pinned: !!n.pinned, by: linked ? 'OneNote' : by ?? 'Household', updatedAt: n.updated_at,
+    id: n.id, kind: n.kind, mine: n.owner_id !== null, pinned: !!n.pinned, by: service ?? by ?? 'Household', updatedAt: n.updated_at,
     ...(n.kind === 'text' ? { text: n.body } : { strokes: JSON.parse(n.body) }),
     linked, canWrite: !n.cut && !childBlocked(profile, n.owner_id), canRemove: !linked && !childBlocked(profile, n.owner_id), canPin: !childBlocked(profile, n.owner_id),
   };
