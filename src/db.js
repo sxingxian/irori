@@ -140,11 +140,9 @@ const MIGRATIONS = [
      updated_at INTEGER NOT NULL
    ) STRICT;
    CREATE INDEX notes_by_owner ON notes (owner_id, updated_at);`,
-  // Lists linked from outside (Microsoft To Do first): a list with an account is a copy of one there.
-  // "Edit here" (writable) lets the hub change it there too; its account must have given edit permission.
+  // Lists linked from outside (Microsoft To Do first): a list with an account is a two-way copy of one there.
   `ALTER TABLE lists ADD COLUMN account_id INTEGER REFERENCES accounts(id) ON DELETE CASCADE;
    ALTER TABLE lists ADD COLUMN remote_id TEXT;
-   ALTER TABLE lists ADD COLUMN writable INTEGER NOT NULL DEFAULT 0 CHECK (writable IN (0, 1));
    ALTER TABLE lists ADD COLUMN synced_at INTEGER;
    ALTER TABLE lists ADD COLUMN sync_error TEXT;
    ALTER TABLE todos ADD COLUMN remote_id TEXT;`,

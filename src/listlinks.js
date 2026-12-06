@@ -1,6 +1,5 @@
-// To-do lists linked from outside (Microsoft To Do first). Each picked list becomes a copy on the hub,
-// refreshed every 5 minutes. It's read-only until someone turns on "Edit here", which needs the account
-// to sign in again and give edit permission. Then changes made on the hub are made there first.
+// To-do lists linked from outside (Microsoft To Do first). Each picked list becomes a two-way copy on the
+// hub: refreshed every 5 minutes, and changes made on the hub are made there first.
 import { createMicrosoftTodo } from './microsoft.js';
 import { HOME_TZ } from './links.js';
 
@@ -17,9 +16,9 @@ export function createListLinks(db, vault, { tz = HOME_TZ, now = () => Date.now(
   const serviceOf = (kind) => kind.replace(/_todo$/, '');
 
   function list(owner) {
-    return db.prepare(`SELECT l.id, l.name, l.writable, l.synced_at, l.sync_error, a.provider, a.label, a.can_write, (SELECT COUNT(*) FROM todos t WHERE t.list_id = l.id) AS count
+    return db.prepare(`SELECT l.id, l.name, l.synced_at, l.sync_error, a.provider, a.label, (SELECT COUNT(*) FROM todos t WHERE t.list_id = l.id) AS count
                        FROM lists l JOIN accounts a ON a.id = l.account_id WHERE l.owner_id IS ? ORDER BY a.id, l.id`).all(ownerArg(owner))
-      .map((l) => ({ id: l.id, kind: serviceOf(l.provider), name: l.name, account: l.label, writable: !!l.writable, canWrite: !!l.can_write, syncedAt: l.synced_at, error: l.sync_error, count: l.count }));
+      .map((l) => ({ id: l.id, kind: serviceOf(l.provider), name: l.name, account: l.label, syncedAt: l.synced_at, error: l.sync_error, count: l.count }));
   }
 
   const owned = (owner, id) => (Number.isSafeInteger(id) ? db.prepare('SELECT * FROM lists WHERE id = ? AND account_id IS NOT NULL AND owner_id IS ?').get(id, ownerArg(owner)) : undefined);
@@ -67,35 +66,10 @@ export function createListLinks(db, vault, { tz = HOME_TZ, now = () => Date.now(
     return { link: { id, name: l.name } };
   }
 
-  // "Edit here", per list. Turning it on needs an account that gave edit permission (allowWrite).
-  function setWritable(owner, id, on) {
-    const l = owned(owner, id);
-    if (!l) return { error: 'not_found' };
-    if (on && !accountOf(l).can_write) return { error: 'needs_write_signin' };
-    db.prepare('UPDATE lists SET writable = ? WHERE id = ?').run(on ? 1 : 0, id);
-    return { link: { id, name: l.name } };
-  }
-
-  // The second sign-in must be the same account, must have asked for edit permission, and must still have the list.
-  async function allowWrite({ provider, owner, flowId, listId }) {
-    const p = providers[provider];
-    const l = p && owned(owner, listId);
-    const a = l && accountOf(l);
-    if (!a || a.provider !== kindOf(provider)) return { error: 'not_found' };
-    if (vault.locked) return { error: 'vault_locked' };
-    const done = typeof flowId === 'string' ? p.take(flowId, owner) : null;
-    if (!done || !done.write) return { error: 'flow_expired' };
-    if (done.email !== a.label || !done.calendars.some((x) => x.remoteId === l.remote_id)) return { error: 'wrong_account' };
-    vault.set(token(a.id), done.refresh);
-    db.prepare('UPDATE accounts SET can_write = 1 WHERE id = ?').run(a.id);
-    db.prepare('UPDATE lists SET writable = 1 WHERE id = ?').run(l.id);
-    return { link: { id: l.id, name: l.name }, account: a.label };
-  }
-
   // Makes one change at the service of a linked list: add, update, done or remove. Returns the task's id there.
   async function writeTodo(listId, action, taskId, value) {
-    const l = db.prepare('SELECT l.*, a.can_write, a.provider FROM lists l JOIN accounts a ON a.id = l.account_id WHERE l.id = ?').get(listId);
-    if (!l || !l.writable || !l.can_write) return { error: 'read_only' };
+    const l = db.prepare('SELECT l.*, a.provider FROM lists l JOIN accounts a ON a.id = l.account_id WHERE l.id = ?').get(listId);
+    if (!l) return { error: 'not_found' };
     if (action !== 'add' && !taskId) return { error: 'read_only' };
     if (vault.locked) return { error: 'vault_locked' };
     const refresh = vault.get(token(l.account_id));
@@ -135,7 +109,7 @@ export function createListLinks(db, vault, { tz = HOME_TZ, now = () => Date.now(
   }
 
   async function sync(id) {
-    const l = db.prepare('SELECT l.*, a.provider, a.can_write FROM lists l JOIN accounts a ON a.id = l.account_id WHERE l.id = ?').get(id);
+    const l = db.prepare('SELECT l.*, a.provider FROM lists l JOIN accounts a ON a.id = l.account_id WHERE l.id = ?').get(id);
     if (!l) return { error: 'not_found' };
     const service = serviceOf(l.provider);
     const failed = (code) => { db.prepare('UPDATE lists SET sync_error = ? WHERE id = ?').run(code, id); return { error: code }; };
@@ -144,7 +118,7 @@ export function createListLinks(db, vault, { tz = HOME_TZ, now = () => Date.now(
     if (!refresh) return failed('signin_expired');
     let got;
     try {
-      got = await providers[service].events(refresh, l.remote_id, null, tz, !!l.can_write);
+      got = await providers[service].events(refresh, l.remote_id, null, tz, true);
       keep(l.account_id, got.refresh);
     } catch (err) {
       if (!db.prepare('SELECT 1 FROM lists WHERE id = ?').get(id)) return { error: 'not_found' };
@@ -165,5 +139,5 @@ export function createListLinks(db, vault, { tz = HOME_TZ, now = () => Date.now(
     } finally { running = false; }
   }
 
-  return { list, addAccount, remove, providers, setWritable, allowWrite, writeTodo, sync: (owner, id) => (owned(owner, id) ? sync(id) : { error: 'not_found' }), syncAll };
+  return { list, addAccount, remove, providers, writeTodo, sync: (owner, id) => (owned(owner, id) ? sync(id) : { error: 'not_found' }), syncAll };
 }

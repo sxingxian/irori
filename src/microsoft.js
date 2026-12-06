@@ -74,12 +74,14 @@ export function microsoftStart(e, homeTz) {
   return Number.isNaN(ms) ? null : homeClock(ms, homeTz);
 }
 
-// Microsoft To Do, with the same app key. Its own sign-in asks only for tasks, so linking lists never
-// gives the hub a calendar, or the other way round. "Calendars" in the shared sign-in are lists here.
+// Microsoft To Do, with the same app key. Linked lists are two-way, so the one sign-in asks to read and
+// change tasks, and only tasks: linking lists never gives the hub a calendar, or the other way round.
+// "Calendars" in the shared sign-in are lists here.
+const TASKS = 'openid email offline_access https://graph.microsoft.com/Tasks.ReadWrite';
 export const microsoftTodoProvider = {
   ...microsoftProvider,
-  scopes: 'openid email offline_access https://graph.microsoft.com/Tasks.Read',
-  writeScopes: 'openid email offline_access https://graph.microsoft.com/Tasks.ReadWrite',
+  scopes: TASKS,
+  writeScopes: TASKS,
   async calendars(get) {
     const list = await get(`${GRAPH}/me/todo/lists?$top=100`);
     // Flagged emails is a view of the mailbox, not a list anyone can add to.

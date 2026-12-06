@@ -13,7 +13,7 @@ const MSG = {
   read_only: 'You can look at this list, but not change it.',
   not_found: 'That’s gone. It may have been removed on another screen.',
   linked: 'This list comes from Microsoft To Do. Unlink it in Settings, Integrations.',
-  no_write_access: 'Microsoft To Do refused the change. Turn Edit here off and on again in Settings.',
+  no_write_access: 'Microsoft To Do refused the change. Unlink the list and link it again in Settings.',
   signin_expired: 'The To Do sign-in expired. Link the list again in Settings, Integrations.',
   microsoft_unreachable: 'Microsoft To Do didn’t answer, so nothing changed. Try again in a minute.',
   vault_locked: 'Saved keys are locked on the hub, so linked lists can’t change. An admin can fix it in Settings, Security.',
@@ -72,7 +72,7 @@ function drawList() {
   const l = view?.list;
   $('#listName').textContent = l ? l.name : 'To-do';
   $('#listEdit').hidden = !l?.canWrite || l.linked; // a linked list is renamed or unlinked in Settings
-  $('#listNote').textContent = !l ? '' : l.linked ? (l.canWrite ? 'From Microsoft To Do. Changes here go there too.' : 'From Microsoft To Do. Read-only here until Edit here is turned on in Settings.')
+  $('#listNote').textContent = !l ? '' : l.linked ? (l.canWrite ? 'From Microsoft To Do. Changes here go there too.' : 'From Microsoft To Do. You can look, but not change it.')
     : l.mine ? 'Only you see this list.' : l.canWrite ? 'Everyone at home sees this list, except guests.' : 'You can look, and tick off what’s for you.';
   $('#todoAdd').hidden = !l?.canWrite;
   const opts = (t) => ({ canWrite: l.canWrite, canTick: l.canWrite || (t.forId != null && t.forId === profile.id) });

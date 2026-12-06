@@ -19,17 +19,17 @@ function text(value, max) {
 const me = (profile) => (profile.kind === 'member' ? profile : null);
 const isChild = (profile) => me(profile)?.role === 'child';
 
-// The lists this profile sees, each with whether it may change it. A linked list changes only once
-// someone turned on "Edit here" for it; until then it's read-only for everyone.
+// The lists this profile sees, each with whether it may change it. Linked lists follow the same rules;
+// changes to them go to their service too.
 export function listsFor(db, profile) {
   if (profile.kind === 'guest') return [];
   const m = me(profile);
-  return db.prepare(`SELECT l.id, l.owner_id, l.name, l.account_id, l.writable, a.provider, (SELECT COUNT(*) FROM todos t WHERE t.list_id = l.id AND t.done_at IS NULL) AS open
+  return db.prepare(`SELECT l.id, l.owner_id, l.name, l.account_id, a.provider, (SELECT COUNT(*) FROM todos t WHERE t.list_id = l.id AND t.done_at IS NULL) AS open
                      FROM lists l LEFT JOIN accounts a ON a.id = l.account_id WHERE l.owner_id IS NULL OR l.owner_id = ? ORDER BY l.owner_id IS NOT NULL, l.created_at, l.id`).all(m?.id ?? -1)
     .map((l) => {
       const allowed = l.owner_id !== null || !isChild(profile) || CHILD_EDITS_HOUSEHOLD;
       const linked = l.account_id !== null;
-      return { id: l.id, name: l.name, mine: l.owner_id !== null, open: l.open, linked, service: linked ? l.provider : null, canWrite: allowed && (!linked || !!l.writable) };
+      return { id: l.id, name: l.name, mine: l.owner_id !== null, open: l.open, linked, service: linked ? l.provider : null, canWrite: allowed };
     });
 }
 

@@ -314,18 +314,18 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       if (rest === '' && req.method === 'GET') return send(res, 200, { links: L.list(owner), ready: Object.fromEntries(Object.entries(L.providers).map(([k, p]) => [k, p.appStatus().saved])) });
       // Signing in at Google or Microsoft with a code: start, ask how it's going, then keep what was picked.
       const signIn = rest.match(/^\/([a-z]{1,20})\/(start|poll|finish|allow)$/);
-      if (signIn && req.method === 'POST' && Object.hasOwn(L.providers, signIn[1])) {
+      if (signIn && req.method === 'POST' && Object.hasOwn(L.providers, signIn[1]) && !(forLists && signIn[2] === 'allow')) {
         const [, name, step] = signIn;
         const p = L.providers[name];
         let r;
         try {
-          r = step === 'start' ? await p.start(owner, { write: body.write === true })
+          r = step === 'start' ? await p.start(owner, { write: body.write === true && !forLists })
             : step === 'poll' ? await p.poll(String(body.flowId ?? ''), owner)
-            : step === 'allow' ? await L.allowWrite({ provider: name, owner, flowId: body.flowId, calendarId: body.calendarId, listId: body.listId })
+            : step === 'allow' ? await links.allowWrite({ provider: name, owner, flowId: body.flowId, calendarId: body.calendarId })
             : await L.addAccount({ provider: name, owner, flowId: body.flowId, remoteIds: body.remoteIds });
         } catch (err) { r = { error: err.code && /^[a-z_]+$/.test(err.code) ? err.code : `${name}_unreachable` }; }
         const service = forLists ? PROVIDER_NAME[`${name}_todo`] : PROVIDER_NAME[name];
-        if (step === 'allow' && !r.error) audit(db, by, forLists ? `Let the hub change ${r.link.name} (${service}, ${r.account}) for ${ownerName}` : `Let the hub add events to ${r.link.name} (${service}, ${r.account}) for ${ownerName}`);
+        if (step === 'allow' && !r.error) audit(db, by, `Let the hub add events to ${r.link.name} (${service}, ${r.account}) for ${ownerName}`);
         if (step === 'finish' && !r.error) audit(db, by, `Signed in the ${service} account ${r.account} for ${ownerName}, ${r.added} ${thing}${r.added === 1 ? '' : 's'}`);
         return linkReply(r, step === 'finish' ? 201 : 200);
       }
@@ -335,10 +335,10 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
         return linkReply(r, 201);
       }
       const one = rest.match(/^\/(\d{1,9})(\/sync|\/write)?$/);
-      if (one?.[2] === '/write' && req.method === 'POST') {
+      if (one?.[2] === '/write' && req.method === 'POST' && !forLists) {
         const on = body.on === true;
-        const r = L.setWritable(owner, Number(one[1]), on);
-        if (!r.error) audit(db, by, forLists ? `${on ? 'Turned on' : 'Turned off'} editing ${r.link.name} on the hub for ${ownerName}` : on ? `Picked ${r.link.name} for new events for ${ownerName}` : `Stopped adding events to ${r.link.name} for ${ownerName}`);
+        const r = links.setWritable(owner, Number(one[1]), on);
+        if (!r.error) audit(db, by, on ? `Picked ${r.link.name} for new events for ${ownerName}` : `Stopped adding events to ${r.link.name} for ${ownerName}`);
         return linkReply(r);
       }
       if (one && !one[2] && req.method === 'DELETE') {

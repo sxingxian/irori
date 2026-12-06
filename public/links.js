@@ -37,7 +37,7 @@ const PROVIDERS = {
 // What differs between linked calendars and linked lists.
 const KINDS = {
   calendars: {
-    api: '/api/links', providers: ['google', 'microsoft'], ics: true, idKey: 'calendarId',
+    api: '/api/links', providers: ['google', 'microsoft'], ics: true,
     service: (k) => PROVIDERS[k].label, signIn: (k) => `Sign in with ${PROVIDERS[k].label}`,
     count: (n) => `${n} event${n === 1 ? '' : 's'}`, empty: 'No linked calendars. The calendar on the hub works without any.',
     note: (who, name) => (who === 'home' ? 'Everyone at home sees these, except guests.' : `${name ? `${esc(name)}’s own` : 'Your own'} calendars. They show when ${name ? esc(name) : 'you'} use${name ? 's' : ''} the screen, and on the household screen only when shared.`),
@@ -49,14 +49,12 @@ const KINDS = {
     removed: (l) => `Removed “${l.name}”. Its events are gone from this home.`,
   },
   lists: {
-    api: '/api/listlinks', providers: ['microsoft'], ics: false, idKey: 'listId',
+    api: '/api/listlinks', providers: ['microsoft'], ics: false,
     service: () => 'Microsoft To Do', signIn: () => 'Link Microsoft To Do',
     count: (n) => `${n} to-do${n === 1 ? '' : 's'}`, empty: 'No linked lists. Lists on the hub work without any.',
-    note: (who, name) => (who === 'home' ? 'Everyone at home sees these, except guests. They’re read-only until you turn on Edit here.' : `${name ? `${esc(name)}’s own` : 'Your own'} lists, seen only when ${name ? esc(name) : 'you'} use${name ? 's' : ''} the screen. Read-only until Edit here is on.`),
-    write: { label: 'Edit here', on: 'Changes made on the hub go to To Do', off: 'Let changes made on the hub go to To Do' },
+    note: (who, name) => (who === 'home' ? 'Everyone at home sees these, except guests. Changes made on the hub go to To Do too.' : `${name ? `${esc(name)}’s own` : 'Your own'} lists, seen only when ${name ? esc(name) : 'you'} use${name ? 's' : ''} the screen. Changes go to To Do too.`),
+    write: null, // linked lists are always two-way
     pick: 'Pick the lists this home should show.', pickH: 'Lists to show', pickError: 'pick_a_list',
-    allowText: (l) => `Sign in as ${l.account} and allow changes, so to-dos added or ticked on the hub go to “${l.name}”.`,
-    turnedOn: (l) => `Changes made on the hub go to “${l.name}” now.`, turnedOff: (l) => `“${l.name}” is read-only on the hub again.`,
     linked: (r) => `Linked ${r.added} list${r.added === 1 ? '' : 's'} from ${r.account}. They refresh every 5 minutes.`,
     removed: (l) => `Unlinked “${l.name}”. It’s still in Microsoft To Do.`,
   },
@@ -93,7 +91,7 @@ function draw(v) {
   const signed = (l) => K.providers.includes(l.kind);
   box.innerHTML = `${tabs}<p class="meta">${K.note(owner, ownerName)}</p>`
     + `<div class="rows lrows">${list.map((l) => `<div class="r"><div class="txt">${esc(l.name)}<small${l.error ? ' class="bad"' : ''}>${signed(l) ? `${K.service(l.kind)} · ${esc(l.account)} · ` : ''}${l.error ? `${ERR[l.error] ?? 'Sync failed'} · ` : ''}${ago(l.syncedAt)} · ${K.count(l.count)}</small></div>`
-      + `<div class="acts tight">${signed(l) ? `<button class="pill" type="button" data-lwrite="${l.id}" aria-pressed="${l.writable}" title="${l.writable ? K.write.on : K.write.off}">${K.write.label}</button>` : ''}<button class="pill ib" type="button" data-lsync="${l.id}" aria-label="Sync ${esc(l.name)} now" title="Sync now">${ICON.sync}</button>`
+      + `<div class="acts tight">${signed(l) && K.write ? `<button class="pill" type="button" data-lwrite="${l.id}" aria-pressed="${l.writable}" title="${l.writable ? K.write.on : K.write.off}">${K.write.label}</button>` : ''}<button class="pill ib" type="button" data-lsync="${l.id}" aria-label="Sync ${esc(l.name)} now" title="Sync now">${ICON.sync}</button>`
       + `<button class="pill ib" type="button" data-lrm="${l.id}" aria-label="Remove ${esc(l.name)}" title="Remove">${ICON.remove}</button></div></div>`).join('')
       || `<p class="empty">${K.empty}</p>`}</div>`
     + `<div class="acts">${K.providers.filter((k) => ready[k]).map((k) => `<button class="pill" type="button" data-gstart="${k}">${K.signIn(k)}</button>`).join('')}${K.ics ? '<button class="pill" type="button" data-ladd>Add an ICS link</button>' : ''}</div>`
@@ -163,8 +161,7 @@ async function save(e) {
   toast(`Linked “${r.link.name}”, ${r.link.count} event${r.link.count === 1 ? '' : 's'}. It refreshes every 5 minutes.`);
 }
 
-/* ---------- "Add events here" (one picked calendar per owner) or "Edit here" (per list).
-   The first time, the account signs in again to allow changes. */
+/* ---------- "Add events here": one picked calendar per owner. The first time, the account signs in again to allow changes. */
 async function toggleWrite(v, l) {
   if (!l) return;
   const K = KINDS[v.kind];
@@ -232,7 +229,7 @@ async function finishSignIn(e) {
 }
 async function allowWrite() {
   const { v, writeTo } = flow, K = KINDS[v.kind];
-  const r = await api('POST', `${K.api}/${flow.provider}/allow`, { owner: flow.owner, flowId: flow.id, [K.idKey]: writeTo.id });
+  const r = await api('POST', `${K.api}/${flow.provider}/allow`, { owner: flow.owner, flowId: flow.id, calendarId: writeTo.id });
   closeSignIn();
   if (r.status !== 200) return toast(MSG[r.error] ?? 'That did not work. Try again.');
   const cur = views.get(v.box);

@@ -62,43 +62,25 @@ test('To Do due days become the home’s day', () => {
   assert.equal(todoDay(undefined, 'Asia/Singapore'), null);
 });
 
-test('linking To Do asks only to read tasks; linked lists are read-only copies', async () => {
+test('linked To Do lists are two-way from the first sign-in, and changes go to To Do first', async () => {
   const s = setup();
   const { flowId, lists } = await s.signIn('home');
-  assert.match(s.f.sent.find((x) => x.url.endsWith('/devicecode')).body.scope, /Tasks\.Read$/);
+  assert.match(s.f.sent.find((x) => x.url.endsWith('/devicecode')).body.scope, /Tasks\.ReadWrite$/);
+  assert.doesNotMatch(s.f.sent.find((x) => x.url.endsWith('/devicecode')).body.scope, /Calendars/, 'tasks only');
   assert.deepEqual(lists.map((l) => l.name), ['Tasks', 'Groceries'], 'flagged emails is not a list');
   s.db.prepare("INSERT INTO lists (owner_id, name, created_at) VALUES (NULL, 'Tasks', 0)").run();
   assert.equal((await s.ll.addAccount({ provider: 'microsoft', owner: 'home', flowId, remoteIds: ['L1'] })).added, 1);
   const linked = listsFor(s.db, s.adult).find((l) => l.linked);
+  const id = linked.id;
   assert.equal(linked.name, 'Tasks 2', 'a name already used gets a number');
   assert.equal(linked.service, 'microsoft_todo');
-  assert.equal(linked.canWrite, false);
-  const page = listTodos(s.db, s.adult, linked.id);
+  assert.equal(linked.canWrite, true);
+  assert.equal(listsFor(s.db, s.child).find((l) => l.linked).canWrite, false, 'children still change only their own lists');
+  const page = listTodos(s.db, s.adult, id);
   assert.deepEqual(page.open.items.map((x) => [x.text, x.due]), [['Buy milk', '2026-12-10']]);
   assert.equal(page.done.items[0].text, 'Call plumber');
-  assert.equal(prepareAddTodo(s.db, s.adult, linked.id, { text: 'x' }).error, 'read_only');
-  assert.equal(renameList(s.db, s.adult, linked.id, { name: 'y' }).error, 'read_only');
-  assert.equal(s.ll.setWritable('home', linked.id, true).error, 'needs_write_signin');
-  assert.equal(s.vault.get(`oauth:${s.db.prepare('SELECT account_id FROM lists WHERE id = ?').get(linked.id).account_id}`), 'rotated', 'the newest refresh token is kept');
-});
-
-test('"Edit here" needs the same account to allow changes; then changes go to To Do first', async () => {
-  const s = setup();
-  const first = await s.signIn('home');
-  await s.ll.addAccount({ provider: 'microsoft', owner: 'home', flowId: first.flowId, remoteIds: ['L1'] });
-  const id = listsFor(s.db, s.adult)[0].id;
-  s.f.state.email = 'someone@else.com';
-  const wrong = await s.signIn('home', { write: true });
-  assert.equal((await s.ll.allowWrite({ provider: 'microsoft', owner: 'home', flowId: wrong.flowId, listId: id })).error, 'wrong_account');
-  s.f.state.email = 'sam@outlook.com';
-  const readOnly = await s.signIn('home');
-  assert.equal((await s.ll.allowWrite({ provider: 'microsoft', owner: 'home', flowId: readOnly.flowId, listId: id })).error, 'flow_expired', 'a read-only sign-in is not enough');
-  const ok = await s.signIn('home', { write: true });
-  assert.match(s.f.sent.filter((x) => x.url.endsWith('/devicecode')).at(-1).body.scope, /Tasks\.ReadWrite$/);
-  assert.equal((await s.ll.allowWrite({ provider: 'microsoft', owner: 'home', flowId: ok.flowId, listId: id })).account, 'sam@outlook.com');
-  const list = listsFor(s.db, s.adult)[0];
-  assert.equal(list.canWrite, true);
-  assert.equal(listsFor(s.db, s.child)[0].canWrite, false, 'children still change only their own lists');
+  assert.equal(renameList(s.db, s.adult, id, { name: 'y' }).error, 'linked', 'renamed or unlinked in Settings');
+  assert.equal(s.vault.get(`oauth:${s.db.prepare('SELECT account_id FROM lists WHERE id = ?').get(id).account_id}`), 'rotated', 'the newest refresh token is kept');
 
   const ready = prepareAddTodo(s.db, s.adult, id, { text: 'Bins out', due: '2026-12-10' });
   assert.equal(prepareAddTodo(s.db, s.adult, id, { text: 'x', forId: 5 }).error, 'bad_value', 'To Do has no household members');
@@ -107,18 +89,13 @@ test('"Edit here" needs the same account to allow changes; then changes go to To
   const post = s.f.sent.find((x) => x.method === 'POST' && x.url.endsWith('/lists/L1/tasks'));
   assert.deepEqual(post.body, { title: 'Bins out', dueDateTime: { dateTime: '2026-12-09T16:00:00', timeZone: 'UTC' } });
   const todo = saveAddTodo(s.db, s.adult, ready, at.remoteId).todo;
-
-  const tick = prepareDone(s.db, s.adult, todo.id, true);
-  await s.ll.writeTodo(id, 'done', 'new-1', tick.value);
+  await s.ll.writeTodo(id, 'done', 'new-1', prepareDone(s.db, s.adult, todo.id, true).value);
   assert.deepEqual(s.f.sent.at(-1).body, { status: 'completed' });
-  const rename = prepareUpdateTodo(s.db, s.adult, todo.id, { due: null });
-  await s.ll.writeTodo(id, 'update', 'new-1', rename.value);
+  await s.ll.writeTodo(id, 'update', 'new-1', prepareUpdateTodo(s.db, s.adult, todo.id, { due: null }).value);
   assert.deepEqual(s.f.sent.at(-1).body, { dueDateTime: null }, 'only what changed is sent');
-
   s.f.state.refuse = true;
   assert.equal((await s.ll.writeTodo(id, 'remove', 'new-1', {})).error, 'no_write_access');
-  s.ll.setWritable('home', id, false);
-  assert.equal((await s.ll.writeTodo(id, 'remove', 'new-1', {})).error, 'read_only');
+  assert.equal((await s.ll.writeTodo(id, 'remove', null, {})).error, 'read_only', 'a to-do with no id there');
 });
 
 test('sync keeps to-do ids, drops ones removed there, and unlinking signs out', async () => {
@@ -132,7 +109,7 @@ test('sync keeps to-do ids, drops ones removed there, and unlinking signs out', 
   const after = s.db.prepare('SELECT id, text FROM todos WHERE list_id = ?').all(id).map((r) => ({ ...r }));
   assert.deepEqual(after, [{ id: before, text: 'Buy oat milk' }]);
   assert.equal((await s.ll.sync('home', id)).error, 'not_found', 'only its owner syncs it');
-  assert.equal(removeList(s.db, s.adult, id).error, 'read_only');
+  assert.equal(removeList(s.db, s.adult, id).error, 'linked');
   const account = s.db.prepare('SELECT account_id FROM lists WHERE id = ?').get(id).account_id;
   await s.ll.remove(4, id);
   assert.ok(s.vault.get(`oauth:${account}`), 'still signed in for the other list');
