@@ -35,7 +35,7 @@ function setup(opts) {
   const now = () => t;
   const g = fakeGoogle(opts);
   const google = createGoogle(vault, { fetch: g.fetch, now });
-  const links = createLinks(db, vault, { tz: 'Asia/Singapore', now, google });
+  const links = createLinks(db, vault, { tz: 'Asia/Singapore', now, providers: { google } });
   return { db, vault, google, links, sent: g.sent, later: (ms) => { t += ms; } };
 }
 
@@ -66,10 +66,10 @@ test('sign in with a code, pick calendars, sync, and sign out on the last remova
   const done = await google.poll(flow.flowId, 'home');
   assert.deepEqual([done.email, done.calendars.map((c) => c.name)], ['alex@example.com', ['Alex', 'Family']]);
 
-  assert.equal((await links.addGoogle({ owner: 'home', flowId: flow.flowId, remoteIds: [] })).error, 'pick_a_calendar');
-  const r = await links.addGoogle({ owner: 'home', flowId: flow.flowId, remoteIds: ['fam#group'] });
+  assert.equal((await links.addAccount({ provider: 'google', owner: 'home', flowId: flow.flowId, remoteIds: [] })).error, 'pick_a_calendar');
+  const r = await links.addAccount({ provider: 'google', owner: 'home', flowId: flow.flowId, remoteIds: ['fam#group'] });
   assert.deepEqual(r, { account: 'alex@example.com', added: 1 });
-  assert.equal((await links.addGoogle({ owner: 'home', flowId: flow.flowId, remoteIds: ['fam#group'] })).error, 'flow_expired', 'used once');
+  assert.equal((await links.addAccount({ provider: 'google', owner: 'home', flowId: flow.flowId, remoteIds: ['fam#group'] })).error, 'flow_expired', 'used once');
   assert.ok(sent.some((x) => x.url.includes('/calendars/fam%23group/events') && x.auth === 'Bearer acc2'));
 
   const [cal] = links.list('home');
@@ -92,9 +92,9 @@ test('an expired Google sign-in shows on the calendar, and old events stay', asy
   const flow = await google.start('home');
   later(5000);
   await google.poll(flow.flowId, 'home');
-  await links.addGoogle({ owner: 'home', flowId: flow.flowId, remoteIds: ['alex@example.com'] });
+  await links.addAccount({ provider: 'google', owner: 'home', flowId: flow.flowId, remoteIds: ['alex@example.com'] });
   const [cal] = links.list('home');
-  links.google.events = async () => { throw Object.assign(new Error('x'), { code: 'signin_expired' }); };
+  links.providers.google.events = async () => { throw Object.assign(new Error('x'), { code: 'signin_expired' }); };
   assert.equal((await links.sync('home', cal.id)).error, 'signin_expired');
   assert.deepEqual([links.list('home')[0].error, links.list('home')[0].count], ['signin_expired', 2]);
 });

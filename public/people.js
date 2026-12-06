@@ -1,6 +1,6 @@
 // Who is using this screen, the admin gate on Settings, and Settings, Members.
 // The hub decides every permission; this page only shows what the hub allows.
-import { showLinks, closeLinkSheet, showGoogleApp } from './links.js';
+import { showLinks, closeLinkSheet, showAppKeys } from './links.js';
 import { $, api, esc, pad, toast, wrongPin, MESSAGES, askPin, askNewPin, makePasskey, getPasskey, passkeysWork, setPasskeysHere, passkeysHere, drawPager, showHomeName } from './ui.js';
 
 const ROLE = { admin: 'Admin', adult: 'Adult', child: 'Child' };
@@ -158,7 +158,7 @@ function renderSettings() {
   for (const p of document.querySelectorAll('#setOpen [data-panel]')) p.hidden = p.dataset.panel !== stab;
   renderMembers();
   if (stab === 'security') { loadAudit(); loadScreens(); }
-  if (stab === 'ints') showGoogleApp();
+  if (stab === 'ints') showAppKeys();
   if (stab === 'ints') showLinks({ box: $('#adminLinks'), owner: 'home', members: me.members, onRefused: (r) => r.error === 'admin_required' && refresh() });
 }
 

@@ -3,7 +3,8 @@
 // in the vault and never sent back to a screen.
 import { cleanLink, fetchText } from './fetchsafe.js';
 import { readIcs } from './ics.js';
-import { createGoogle, googleStart } from './google.js';
+import { createGoogle } from './google.js';
+import { createMicrosoft } from './microsoft.js';
 
 const MAX_LINKS = 10; // per owner: the household, or one member
 export const SYNC_MS = 5 * 60_000;
@@ -12,10 +13,10 @@ const BAD_CHARS = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
 const clean = (v) => String(v ?? '').replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, ' ').replace(/\s+/g, ' ').trim();
 export const HOME_TZ = process.env.IRORI_TZ || Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-const LINKED = "c.kind IN ('ics', 'google')";
+const LINKED = "c.kind IN ('ics', 'google', 'microsoft')";
 const SYNC_ERROR = { BAD_LINK: 'link_refused', PRIVATE_ADDRESS: 'link_refused', BAD_STATUS: 'link_unreachable', TIMEOUT: 'link_unreachable', TOO_LARGE: 'link_too_large', REDIRECTS: 'link_unreachable', ENOTFOUND: 'link_unreachable', ECONNREFUSED: 'link_unreachable', ECONNRESET: 'link_unreachable' };
 
-export function createLinks(db, vault, { fetch = fetchText, tz = HOME_TZ, now = () => Date.now(), google = createGoogle(vault) } = {}) {
+export function createLinks(db, vault, { fetch = fetchText, tz = HOME_TZ, now = () => Date.now(), providers = { google: createGoogle(vault), microsoft: createMicrosoft(vault) } } = {}) {
   const secret = (id) => `ics:${id}`;
   const token = (accountId) => `oauth:${accountId}`;
   const dayIn = (ms) => new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date(ms));
@@ -75,7 +76,7 @@ export function createLinks(db, vault, { fetch = fetchText, tz = HOME_TZ, now = 
     return Number.isSafeInteger(id) ? db.prepare(`SELECT * FROM calendars c WHERE c.id = ? AND ${LINKED} AND c.owner_id IS ?`).get(id, ownerArg(owner)) : undefined;
   }
 
-  // Removing the last calendar of a Google account signs the hub out of that account too.
+  // Removing the last calendar of a signed-in account signs the hub out of that account too.
   async function remove(owner, id) {
     const c = owned(owner, id);
     if (!c) return { error: 'not_found' };
@@ -85,41 +86,40 @@ export function createLinks(db, vault, { fetch = fetchText, tz = HOME_TZ, now = 
       const refresh = vault.locked ? null : vault.get(token(c.account_id));
       db.prepare('DELETE FROM accounts WHERE id = ?').run(c.account_id);
       vault.remove(token(c.account_id));
-      if (refresh) await google.revoke(refresh);
+      if (refresh) await providers[c.kind]?.revoke(refresh);
     }
     return { link: { id, name: c.name } };
   }
 
-  // Finishing a Google sign-in: the picked calendars become linked calendars of this owner.
-  async function addGoogle({ owner, flowId, remoteIds }) {
+  // Finishing a sign-in: the picked calendars become linked calendars of this owner.
+  async function addAccount({ provider, owner, flowId, remoteIds }) {
+    const p = providers[provider];
+    if (!p) return { error: 'not_found' };
     if (vault.locked) return { error: 'vault_locked' };
     if (!Array.isArray(remoteIds) || !remoteIds.length || remoteIds.length > MAX_LINKS || !remoteIds.every((r) => typeof r === 'string')) return { error: 'pick_a_calendar' };
     if (full(owner, remoteIds.length)) return { error: 'too_many_links' };
-    const done = typeof flowId === 'string' ? google.take(flowId, owner) : null;
+    const done = typeof flowId === 'string' ? p.take(flowId, owner) : null;
     if (!done) return { error: 'flow_expired' };
     const picked = done.calendars.filter((c) => remoteIds.includes(c.remoteId));
-    if (!picked.length) { await google.revoke(done.refresh); return { error: 'pick_a_calendar' }; }
+    if (!picked.length) { await p.revoke(done.refresh); return { error: 'pick_a_calendar' }; }
     const t = now();
-    const accountId = Number(db.prepare("INSERT INTO accounts (owner_id, provider, label, created_at) VALUES (?, 'google', ?, ?)").run(ownerArg(owner), done.email, t).lastInsertRowid);
+    const accountId = Number(db.prepare('INSERT INTO accounts (owner_id, provider, label, created_at) VALUES (?, ?, ?, ?)').run(ownerArg(owner), provider, done.email, t).lastInsertRowid);
     vault.set(token(accountId), done.refresh);
-    const ids = picked.map((c) => Number(db.prepare("INSERT INTO calendars (owner_id, kind, name, account_id, remote_id) VALUES (?, 'google', ?, ?, ?)").run(ownerArg(owner), c.name, accountId, c.remoteId).lastInsertRowid));
+    const ids = picked.map((c) => Number(db.prepare('INSERT INTO calendars (owner_id, kind, name, account_id, remote_id) VALUES (?, ?, ?, ?, ?)').run(ownerArg(owner), provider, c.name, accountId, c.remoteId).lastInsertRowid));
     for (const id of ids) await sync(id);
     return { account: done.email, added: ids.length };
   }
 
-  async function pullGoogle(c) {
+  async function pullAccount(c) {
     const refresh = vault.get(token(c.account_id));
     if (!refresh) return { error: 'signin_expired' };
     try {
-      const items = await google.events(refresh, c.remote_id, span());
-      const events = [];
-      for (const e of items) {
-        const at = googleStart(e, tz);
-        if (at) events.push({ ...at, name: e.summary, place: e.location });
-      }
-      return { events, etag: null };
+      const got = await providers[c.kind].events(refresh, c.remote_id, span(), tz);
+      // Microsoft hands out a new refresh token with each use; the newest one is kept.
+      if (got.refresh && db.prepare('SELECT 1 FROM accounts WHERE id = ?').get(c.account_id)) vault.set(token(c.account_id), got.refresh);
+      return { events: got.events };
     } catch (err) {
-      return { error: ['signin_expired', 'bad_app_key', 'no_app_key', 'vault_locked'].includes(err.code) ? err.code : 'google_unreachable' };
+      return { error: ['signin_expired', 'bad_app_key', 'no_app_key', 'vault_locked'].includes(err.code) ? err.code : `${c.kind}_unreachable` };
     }
   }
 
@@ -136,8 +136,8 @@ export function createLinks(db, vault, { fetch = fetchText, tz = HOME_TZ, now = 
     const c = db.prepare(`SELECT * FROM calendars c WHERE c.id = ? AND ${LINKED}`).get(id);
     if (!c) return { error: 'not_found' };
     if (vault.locked) { db.prepare('UPDATE calendars SET sync_error = ? WHERE id = ?').run('vault_locked', id); return { error: 'vault_locked' }; }
-    if (c.kind === 'google') {
-      const got = await pullGoogle(c);
+    if (c.kind !== 'ics') {
+      const got = await pullAccount(c);
       if (!db.prepare('SELECT 1 FROM calendars WHERE id = ?').get(id)) return { error: 'not_found' };
       if (got.error) { db.prepare('UPDATE calendars SET sync_error = ? WHERE id = ?').run(got.error, id); return { error: got.error }; }
       store(id, got.events, null);
@@ -165,5 +165,5 @@ export function createLinks(db, vault, { fetch = fetchText, tz = HOME_TZ, now = 
     } finally { running = false; }
   }
 
-  return { list, add, addGoogle, remove, google, sync: (owner, id) => (owned(owner, id) ? sync(id) : { error: 'not_found' }), syncAll };
+  return { list, add, addAccount, remove, providers, sync: (owner, id) => (owned(owner, id) ? sync(id) : { error: 'not_found' }), syncAll };
 }

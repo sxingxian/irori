@@ -268,21 +268,27 @@ test('linked calendars: the household’s need an admin, your own need your own 
   assert.equal((await get('/api/me', cookie)).self, false, 'switching away ends it');
 });
 
-test('only an admin saves the Google app key, and it never comes back', async () => {
+test('only an admin saves the Google and Microsoft app keys, and it never comes back', async () => {
   const cookie = adminCookie;
   await call('POST', '/api/profile', { to: 'household' }, cookie);
-  assert.equal((await call('PUT', '/api/google/app', { clientId: 'x', clientSecret: 'y' }, cookie)).error, 'admin_required');
+  assert.equal((await call('PUT', '/api/apps/google', { clientId: 'x', clientSecret: 'y' }, cookie)).error, 'admin_required');
   await call('POST', '/api/admin', { pin: '4719' }, cookie);
-  assert.equal((await get('/api/links?owner=home', cookie)).googleReady, false);
+  assert.deepEqual((await get('/api/links?owner=home', cookie)).ready, { google: false, microsoft: false });
   assert.equal((await call('POST', '/api/links/google/start', { owner: 'home' }, cookie)).error, 'no_app_key');
-  assert.equal((await call('PUT', '/api/google/app', { clientId: 'x', clientSecret: 'y' }, cookie)).error, 'bad_client_id');
-  const saved = await call('PUT', '/api/google/app', { clientId: '123456789012-abcdefghij.apps.googleusercontent.com', clientSecret: 'GOCSPX-abcdefghijk' }, cookie);
+  assert.equal((await call('PUT', '/api/apps/google', { clientId: 'x', clientSecret: 'y' }, cookie)).error, 'bad_client_id');
+  const saved = await call('PUT', '/api/apps/google', { clientId: '123456789012-abcdefghij.apps.googleusercontent.com', clientSecret: 'GOCSPX-abcdefghijk' }, cookie);
   assert.equal(saved.saved, true);
-  assert.ok(!JSON.stringify(await get('/api/google/app', cookie)).includes('GOCSPX'));
-  assert.equal((await get('/api/links?owner=home', cookie)).googleReady, true);
+  assert.ok(!JSON.stringify(await get('/api/apps/google', cookie)).includes('GOCSPX'));
+  assert.deepEqual((await get('/api/links?owner=home', cookie)).ready, { google: true, microsoft: false });
   assert.equal((await call('POST', '/api/links/google/poll', { owner: 'home', flowId: 'nope' }, cookie)).status, 410);
   assert.equal((await call('POST', '/api/links/google/finish', { owner: 'home', flowId: 'nope', remoteIds: ['a'] }, cookie)).status, 410);
-  assert.equal((await call('DELETE', '/api/google/app', {}, cookie)).saved, false);
+  assert.equal((await call('DELETE', '/api/apps/google', {}, cookie)).saved, false);
+  assert.equal((await call('PUT', '/api/apps/microsoft', { clientId: 'not-a-guid' }, cookie)).error, 'bad_client_id');
+  assert.equal((await call('PUT', '/api/apps/microsoft', { clientId: '3F2504E0-4F89-11D3-9A0C-0305E82C3301' }, cookie)).saved, true);
+  assert.deepEqual((await get('/api/links?owner=home', cookie)).ready, { google: false, microsoft: true });
+  assert.equal((await call('POST', '/api/links/microsoft/poll', { owner: 'home', flowId: 'nope' }, cookie)).status, 410);
+  assert.equal((await call('POST', '/api/links/yahoo/start', { owner: 'home' }, cookie)).status, 404);
+  assert.equal((await call('DELETE', '/api/apps/microsoft', {}, cookie)).saved, false);
 });
 
 test('changing your own PIN needs the current one and signs out its other screens', async () => {

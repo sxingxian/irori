@@ -106,6 +106,7 @@ export function homeNameProblem(name) {
 }
 
 const ROLE_WORD = { admin: 'an Admin', adult: 'an Adult', child: 'a Child' };
+const PROVIDER_NAME = { google: 'Google', microsoft: 'Microsoft' };
 const actorOf = (w) => w.admin?.name ?? (w.profile.kind === 'member' ? w.profile.name : w.profile.kind === 'guest' ? 'Guest' : 'Household');
 
 export function createHub({ db, weather, vault, links = createLinks(db, vault), publicDir, allowedHosts = [] }) {
@@ -300,17 +301,22 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       if (!(who.admin || (owner !== 'home' && who.self?.id === owner))) return send(res, 403, { error: owner === 'home' ? 'admin_required' : 'not_yours' });
       const ownerName = owner === 'home' ? 'the household' : getMember(db, owner).name;
       const by = who.admin?.name ?? who.self.name;
-      const LINK_STATUS = { not_found: 404, vault_locked: 503, google_unreachable: 502, flow_expired: 410 };
+      const LINK_STATUS = { not_found: 404, vault_locked: 503, google_unreachable: 502, microsoft_unreachable: 502, flow_expired: 410 };
       const linkReply = (r, ok = 200) => (r.error ? send(res, LINK_STATUS[r.error] ?? 422, { error: r.error }) : send(res, ok, { ...r, links: links.list(owner) }));
-      if (route === 'GET /api/links') return send(res, 200, { links: links.list(owner), googleReady: links.google.appStatus().saved });
-      // Google sign-in with a code: start, ask how it's going, then keep the calendars picked.
-      const googleCall = async (fn) => { try { return await fn(); } catch (err) { return { error: err.code && /^[a-z_]+$/.test(err.code) ? err.code : 'google_unreachable' }; } };
-      if (route === 'POST /api/links/google/start') return linkReply(await googleCall(() => links.google.start(owner)));
-      if (route === 'POST /api/links/google/poll') return linkReply(await googleCall(() => links.google.poll(String(body.flowId ?? ''), owner)));
-      if (route === 'POST /api/links/google/finish') {
-        const r = await googleCall(() => links.addGoogle({ owner, flowId: body.flowId, remoteIds: body.remoteIds }));
-        if (!r.error) audit(db, by, `Signed in the Google account ${r.account} for ${ownerName}, ${r.added} calendar${r.added === 1 ? '' : 's'}`);
-        return linkReply(r, 201);
+      if (route === 'GET /api/links') return send(res, 200, { links: links.list(owner), ready: Object.fromEntries(Object.entries(links.providers).map(([k, p]) => [k, p.appStatus().saved])) });
+      // Signing in at Google or Microsoft with a code: start, ask how it's going, then keep the calendars picked.
+      const signIn = path.match(/^\/api\/links\/(google|microsoft)\/(start|poll|finish)$/);
+      if (signIn && req.method === 'POST') {
+        const [, name, step] = signIn;
+        const p = links.providers[name];
+        let r;
+        try {
+          r = step === 'start' ? await p.start(owner)
+            : step === 'poll' ? await p.poll(String(body.flowId ?? ''), owner)
+            : await links.addAccount({ provider: name, owner, flowId: body.flowId, remoteIds: body.remoteIds });
+        } catch (err) { r = { error: err.code && /^[a-z_]+$/.test(err.code) ? err.code : `${name}_unreachable` }; }
+        if (step === 'finish' && !r.error) audit(db, by, `Signed in the ${PROVIDER_NAME[name]} account ${r.account} for ${ownerName}, ${r.added} calendar${r.added === 1 ? '' : 's'}`);
+        return linkReply(r, step === 'finish' ? 201 : 200);
       }
       if (route === 'POST /api/links') {
         const r = await links.add({ owner, name: body.name, url: body.url });
@@ -379,18 +385,23 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
 
     if (route === 'GET /api/vault') return send(res, 200, { locked: vault.locked });
 
-    // The home's own Google app key (client ID and secret). Saved sealed; only whether it's saved comes back.
-    if (route === 'GET /api/google/app') return send(res, 200, links.google.appStatus());
-    if (route === 'PUT /api/google/app') {
-      const problem = links.google.setApp(await readJson(req));
-      if (problem) return send(res, problem === 'vault_locked' ? 503 : 422, { error: problem });
-      audit(db, by, 'Saved the Google app key');
-      return send(res, 200, links.google.appStatus());
-    }
-    if (route === 'DELETE /api/google/app') {
-      links.google.removeApp();
-      audit(db, by, 'Removed the Google app key');
-      return send(res, 200, links.google.appStatus());
+    // The home's own app keys for Google and Microsoft. Saved sealed; only whether one is saved comes back.
+    const appRoute = path.match(/^\/api\/apps\/(google|microsoft)$/);
+    if (appRoute) {
+      const p = links.providers[appRoute[1]];
+      const label = PROVIDER_NAME[appRoute[1]];
+      if (req.method === 'GET') return send(res, 200, p.appStatus());
+      if (req.method === 'PUT') {
+        const problem = p.setApp(await readJson(req));
+        if (problem) return send(res, problem === 'vault_locked' ? 503 : 422, { error: problem });
+        audit(db, by, `Saved the ${label} app key`);
+        return send(res, 200, p.appStatus());
+      }
+      if (req.method === 'DELETE') {
+        p.removeApp();
+        audit(db, by, `Removed the ${label} app key`);
+        return send(res, 200, p.appStatus());
+      }
     }
 
     // The recovery key restores saved keys after a disk dies. Shown only to an admin, on request, and logged.
