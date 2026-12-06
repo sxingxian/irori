@@ -110,7 +110,7 @@ export function homeNameProblem(name) {
 }
 
 const ROLE_WORD = { admin: 'an Admin', adult: 'an Adult', child: 'a Child' };
-const PROVIDER_NAME = { google: 'Google', microsoft: 'Microsoft', microsoft_todo: 'Microsoft To Do', microsoft_notes: 'OneNote' };
+const PROVIDER_NAME = { google: 'Google', microsoft: 'Microsoft', microsoft_todo: 'Microsoft To Do', microsoft_notes: 'OneNote', notion_todo: 'Notion', notion_notes: 'Notion' };
 const actorOf = (w) => w.admin?.name ?? (w.profile.kind === 'member' ? w.profile.name : w.profile.kind === 'guest' ? 'Guest' : 'Household');
 
 export function createHub({ db, weather, vault, links = createLinks(db, vault), listLinks = createListLinks(db, vault), noteLinks = createNoteLinks(db, vault), publicDir, allowedHosts = [] }) {
@@ -310,7 +310,7 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       if (!(who.admin || (owner !== 'home' && who.self?.id === owner))) return send(res, 403, { error: owner === 'home' ? 'admin_required' : 'not_yours' });
       const ownerName = owner === 'home' ? 'the household' : getMember(db, owner).name;
       const by = who.admin?.name ?? who.self.name;
-      const LINK_STATUS = { not_found: 404, vault_locked: 503, google_unreachable: 502, microsoft_unreachable: 502, flow_expired: 410, needs_write_signin: 409 };
+      const LINK_STATUS = { not_found: 404, vault_locked: 503, google_unreachable: 502, microsoft_unreachable: 502, notion_unreachable: 502, flow_expired: 410, needs_write_signin: 409 };
       const linkReply = (r, ok = 200) => (r.error ? send(res, LINK_STATUS[r.error] ?? 422, { error: r.error }) : send(res, ok, { ...r, links: L.list(owner) }));
       const rest = path.slice(linkBase.length);
       if (rest === '' && req.method === 'GET') return send(res, 200, { links: L.list(owner), ready: Object.fromEntries(Object.entries(L.providers).map(([k, p]) => [k, p.appStatus().saved])) });
@@ -321,7 +321,7 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
         const p = L.providers[name];
         let r;
         try {
-          r = step === 'start' ? await p.start(owner, { write: body.write === true && !notCalendars })
+          r = step === 'start' ? await p.start(owner, { write: body.write === true && !notCalendars, token: body.token })
             : step === 'poll' ? await p.poll(String(body.flowId ?? ''), owner)
             : step === 'allow' ? await links.allowWrite({ provider: name, owner, flowId: body.flowId, calendarId: body.calendarId })
             : await L.addAccount({ provider: name, owner, flowId: body.flowId, remoteIds: body.remoteIds });
@@ -389,7 +389,7 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
     }
 
     // To-do lists follow whoever uses the screen, like the calendar. The hub decides what they see and change.
-    const TODO_STATUS = { not_found: 404, read_only: 403, linked: 403, too_long_to_edit: 409, no_write_access: 403, name_taken: 409, vault_locked: 503, microsoft_unreachable: 502 };
+    const TODO_STATUS = { not_found: 404, read_only: 403, linked: 403, too_long_to_edit: 409, no_write_access: 403, notion_no_date: 409, notion_not_shared: 404, notion_not_a_list: 409, notion_unreachable: 502, name_taken: 409, vault_locked: 503, microsoft_unreachable: 502 };
     const todoReply = (result, ok = 200) => (result.error ? send(res, TODO_STATUS[result.error] ?? 422, { error: result.error }) : send(res, ok, result));
     if (route === 'GET /api/lists') return todoReply({ lists: listsFor(db, who.profile) });
     if (route === 'POST /api/lists') return todoReply(addList(db, who.profile, await readJson(req)), 201);

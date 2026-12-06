@@ -12,13 +12,18 @@ const MSG = {
   too_many: 'That’s the most this can hold. Remove some first.',
   read_only: 'You can look at this list, but not change it.',
   not_found: 'That’s gone. It may have been removed on another screen.',
-  linked: 'This list comes from Microsoft To Do. Unlink it in Settings, Integrations.',
-  no_write_access: 'Microsoft To Do refused the change. Unlink the list and link it again in Settings.',
-  signin_expired: 'The To Do sign-in expired. Link the list again in Settings, Integrations.',
+  linked: 'This list comes from another app. Unlink it in Settings, Integrations.',
+  no_write_access: 'The other app refused the change. Unlink the list and link it again in Settings.',
+  signin_expired: 'The sign-in for this list expired. Link it again in Settings, Integrations.',
   microsoft_unreachable: 'Microsoft To Do didn’t answer, so nothing changed. Try again in a minute.',
+  notion_unreachable: 'Notion didn’t answer, so nothing changed. Try again in a minute.',
+  notion_not_shared: 'Notion no longer shares this list with irori. Share it again in Notion, or unlink it in Settings.',
+  notion_no_date: 'This Notion database has no date column, so it can’t hold a due day.',
+  notion_not_a_list: 'This Notion database no longer has a done checkbox or status. Unlink it in Settings.',
   vault_locked: 'Saved keys are locked on the hub, so linked lists can’t change. An admin can fix it in Settings, Security.',
 };
-const SERVICE = { microsoft_todo: 'To Do' };
+const SERVICE = { microsoft_todo: 'To Do', notion_todo: 'Notion' };
+const FULL = { microsoft_todo: 'Microsoft To Do', notion_todo: 'Notion' };
 const ICON = {
   sun: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
   edit: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>',
@@ -72,7 +77,7 @@ function drawList() {
   const l = view?.list;
   $('#listName').textContent = l ? l.name : 'To-do';
   $('#listEdit').hidden = !l?.canWrite || l.linked; // a linked list is renamed or unlinked in Settings
-  $('#listNote').textContent = !l ? '' : l.linked ? (l.canWrite ? 'From Microsoft To Do. Changes here go there too.' : 'From Microsoft To Do. You can look, but not change it.')
+  $('#listNote').textContent = !l ? '' : l.linked ? `From ${FULL[l.service] ?? 'another app'}. ${l.canWrite ? 'Changes here go there too.' : 'You can look, but not change it.'}`
     : l.mine ? 'Only you see this list.' : l.canWrite ? 'Everyone at home sees this list, except guests.' : 'You can look, and tick off what’s for you.';
   $('#todoAdd').hidden = !l?.canWrite;
   const opts = (t) => ({ canWrite: l.canWrite, canTick: l.canWrite || (t.forId != null && t.forId === profile.id) });

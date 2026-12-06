@@ -24,17 +24,22 @@ const MSG = {
   signin_declined: 'The sign-in was cancelled.',
   pick_a_calendar: 'Pick at least one calendar.',
   too_many_flows: 'Too many sign-ins at once. Try again in a few minutes.',
+  bad_notion_key: 'That isn’t a Notion integration secret. It starts with ntn_. Copy it again.',
+  notion_key_refused: 'Notion didn’t accept that key. Copy the secret again.',
+  notion_unreachable: 'Notion didn’t answer. Try again in a minute.',
+  notion_not_shared: 'That database isn’t shared with the integration any more. Add it under •••, Connections in Notion.',
   wrong_account: 'That was a different account. Sign in with the account it belongs to.',
   pick_a_list: 'Pick at least one list.',
   too_many_lists: 'Up to 12 lists each, counting lists made on the hub.',
   pick_a_section: 'Pick at least one section.',
   too_many_sections: 'Up to 5 OneNote sections each.',
 };
-const ERR = { signin_expired: 'Sign-in expired. Remove it and sign in again', bad_app_key: 'The home’s app key was refused', no_app_key: 'The home’s app key is gone', google_unreachable: 'Couldn’t reach Google on the last try', microsoft_unreachable: 'Couldn’t reach Microsoft on the last try', link_unreachable: 'Couldn’t reach it on the last try', link_too_large: 'Too large to read', not_a_calendar: 'Not an ICS calendar any more', link_refused: 'Link refused', vault_locked: 'Saved keys are locked' };
+const ERR = { signin_expired: 'Sign-in expired. Remove it and sign in again', bad_app_key: 'The home’s app key was refused', no_app_key: 'The home’s app key is gone', google_unreachable: 'Couldn’t reach Google on the last try', microsoft_unreachable: 'Couldn’t reach Microsoft on the last try', link_unreachable: 'Couldn’t reach it on the last try', link_too_large: 'Too large to read', not_a_calendar: 'Not an ICS calendar any more', link_refused: 'Link refused', vault_locked: 'Saved keys are locked', notion_unreachable: 'Couldn’t reach Notion on the last try', notion_not_shared: 'No longer shared with the integration in Notion', notion_not_a_list: 'Its done column is gone in Notion' };
 // The sign-in page each service uses. Fixed here, not taken from the hub's reply.
 const PROVIDERS = {
   google: { label: 'Google', page: 'https://www.google.com/device', short: 'google.com/device' },
   microsoft: { label: 'Microsoft', page: 'https://microsoft.com/devicelogin', short: 'microsoft.com/devicelogin' },
+  notion: { label: 'Notion', key: true }, // a pasted key instead of a code
 };
 // What differs between linked calendars and linked lists.
 const KINDS = {
@@ -51,14 +56,14 @@ const KINDS = {
     removed: (l) => `Removed “${l.name}”. Its events are gone from this home.`,
   },
   lists: {
-    api: '/api/listlinks', providers: ['microsoft'], ics: false,
-    service: () => 'Microsoft To Do', signIn: () => 'Link Microsoft To Do',
+    api: '/api/listlinks', providers: ['microsoft', 'notion'], ics: false,
+    service: (k) => (k === 'notion' ? 'Notion' : 'Microsoft To Do'), signIn: (k) => (k === 'notion' ? 'Link Notion' : 'Link Microsoft To Do'),
     count: (n) => `${n} to-do${n === 1 ? '' : 's'}`, empty: 'No linked lists. Lists on the hub work without any.',
-    note: (who, name) => (who === 'home' ? 'Everyone at home sees these, except guests. Changes made on the hub go to To Do too.' : `${name ? `${esc(name)}’s own` : 'Your own'} lists, seen only when ${name ? esc(name) : 'you'} use${name ? 's' : ''} the screen. Changes go to To Do too.`),
+    note: (who, name) => (who === 'home' ? 'Everyone at home sees these, except guests. Changes made on the hub go back to To Do or Notion too.' : `${name ? `${esc(name)}’s own` : 'Your own'} lists, seen only when ${name ? esc(name) : 'you'} use${name ? 's' : ''} the screen. Changes go back to where they came from.`),
     write: null, // linked lists are always two-way
     pick: 'Pick the lists this home should show.', pickH: 'Lists to show', pickError: 'pick_a_list',
     linked: (r) => `Linked ${r.added} list${r.added === 1 ? '' : 's'} from ${r.account}. They refresh every 5 minutes.`,
-    removed: (l) => `Unlinked “${l.name}”. It’s still in Microsoft To Do.`,
+    removed: (l) => `Unlinked “${l.name}”. It’s still in ${l.kind === 'notion' ? 'Notion' : 'Microsoft To Do'}.`,
   },
   notes: {
     api: '/api/notelinks', providers: ['microsoft'], ics: false,
@@ -190,6 +195,7 @@ async function toggleWrite(v, l) {
 let flow = null, pollTimer = null;
 async function startSignIn(v, provider, writeTo = null) {
   const K = KINDS[v.kind];
+  if (PROVIDERS[provider].key) return askKey(v, provider);
   const owner = v.owner;
   const r = await api('POST', `${K.api}/${provider}/start`, { owner, write: !!writeTo });
   if (r.status !== 200) return toast(MSG[r.error] ?? 'That did not work. Try again.');
@@ -201,6 +207,8 @@ async function startSignIn(v, provider, writeTo = null) {
   $('#gCode').textContent = r.userCode;
   $('#gWait').textContent = writeTo ? K.allowText(writeTo) : 'Waiting for you to sign in…';
   $('#gStep1').hidden = false;
+  $('#gKeyStep').hidden = true;
+  $('#gKeyGo').hidden = true;
   $('#gStep2').hidden = true;
   $('#gAdd').hidden = true;
   $('#app').inert = true;
@@ -217,13 +225,20 @@ async function pollSignIn() {
   if (r.error) { closeSignIn(); return toast(MSG[r.error] ?? 'That did not work. Try again.'); }
   if (r.pending) { pollTimer = setTimeout(pollSignIn, 3000); return; }
   if (flow.writeTo) return allowWrite();
+  showPick(r);
+}
+// Picking what to link, after a sign-in or a pasted key.
+function showPick(r) {
   $('#gWho').textContent = `Signed in as ${r.email}. ${KINDS[flow.v.kind].pick}`;
   $('#gPickH').textContent = KINDS[flow.v.kind].pickH;
   $('#gCals').innerHTML = r.calendars.map((c, i) => `<label><input type="checkbox" value="${i}"${c.primary ? ' checked' : ''}><span>${esc(c.name)}${c.primary ? ' <span class="mute">· main</span>' : ''}</span></label>`).join('');
   flow.calendars = r.calendars;
   $('#gStep1').hidden = true;
+  $('#gKeyStep').hidden = true;
+  $('#gKeyGo').hidden = true;
   $('#gStep2').hidden = false;
   $('#gAdd').hidden = false;
+  if (!r.calendars.length) $('#gCals').innerHTML = '<p class="empty">Nothing is shared with this key yet. In Notion, add the integration to a database under •••, Connections, then try again.</p>';
   $('#gCals input')?.focus();
 }
 async function finishSignIn(e) {
@@ -247,6 +262,28 @@ async function allowWrite() {
   const cur = views.get(v.box);
   if (cur) load(cur);
   toast(K.turnedOn(writeTo));
+}
+/* ---------- Notion: a pasted key from the home's own integration, checked by the hub, then the same picking step */
+function askKey(v, provider) {
+  flow = { v, provider, owner: v.owner, until: Date.now() + 10 * 60_000 };
+  $('#gT').textContent = KINDS[v.kind].signIn(provider);
+  $('#gKeyStep').reset();
+  for (const [id, show] of [['gKeyStep', 1], ['gKeyGo', 1], ['gStep1', 0], ['gStep2', 0], ['gAdd', 0]]) $(`#${id}`).hidden = !show;
+  $('#app').inert = true;
+  $('#gSheet').hidden = false;
+  $('#gKey').focus();
+}
+async function sendKey(e) {
+  e.preventDefault();
+  if (!flow) return;
+  $('#gKeyGo').disabled = true;
+  const r = await api('POST', `${KINDS[flow.v.kind].api}/${flow.provider}/start`, { owner: flow.owner, token: $('#gKey').value });
+  $('#gKeyGo').disabled = false;
+  $('#gKey').value = ''; // the key isn't kept on the page
+  if (!flow) return;
+  if (r.status !== 200) return toast(MSG[r.error] ?? 'That did not work. Try again.');
+  flow.id = r.flowId;
+  showPick(r);
 }
 function closeSignIn() {
   clearTimeout(pollTimer);
@@ -308,6 +345,7 @@ export function showLinks(next) {
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeLinkSheet(); closeSignIn(); closeApp(); } });
     $('#gCancel').addEventListener('click', closeSignIn);
     $('#gStep2').addEventListener('submit', finishSignIn);
+    $('#gKeyStep').addEventListener('submit', sendKey);
     for (const [k, { el }] of Object.entries(APPS)) {
       $(`#${el}Set`).addEventListener('click', () => openApp(k));
       $(`#${el}Cancel`).addEventListener('click', closeApp);
