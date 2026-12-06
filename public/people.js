@@ -147,6 +147,7 @@ function renderSettings() {
     $('#selfT').textContent = `${me.profile.name}’s accounts`;
     showLinks({ box: $('#selfLinks'), owner: me.profile.id, fixed: true, onRefused: refresh });
     showLinks({ box: $('#selfLists'), kind: 'lists', owner: me.profile.id, fixed: true, onRefused: refresh });
+    showLinks({ box: $('#selfNotes'), kind: 'notes', owner: me.profile.id, fixed: true, onRefused: refresh });
   }
   if (!me.admin && !selfMode) closeLinkSheet();
   if (!me.admin) {
@@ -162,6 +163,7 @@ function renderSettings() {
   if (stab === 'ints') showAppKeys();
   if (stab === 'ints') showLinks({ box: $('#adminLinks'), owner: 'home', members: me.members, onRefused: (r) => r.error === 'admin_required' && refresh() });
   if (stab === 'ints') showLinks({ box: $('#adminLists'), kind: 'lists', owner: 'home', members: me.members, onRefused: (r) => r.error === 'admin_required' && refresh() });
+  if (stab === 'ints') showLinks({ box: $('#adminNotes'), kind: 'notes', owner: 'home', members: me.members, onRefused: (r) => r.error === 'admin_required' && refresh() });
 }
 
 /* ---------- Settings, Security: signed-in screens and the kiosk */

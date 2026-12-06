@@ -125,3 +125,51 @@ export function todoDay(due, homeTz) {
   if (due.timeZone && due.timeZone !== 'UTC') return m[1];
   return homeClock(Date.parse(`${m[1]}T${m[2]}Z`), homeTz).day;
 }
+
+// OneNote, with the same app key, read-only: its own sign-in asks only to read notebooks. Each picked
+// section's newest pages become typed notes. "Calendars" in the shared sign-in are sections here.
+const MAX_PAGES = 50; // per section, newest first
+export const microsoftNotesProvider = {
+  ...microsoftProvider,
+  scopes: 'openid email offline_access https://graph.microsoft.com/Notes.Read',
+  writeScopes: 'openid email offline_access https://graph.microsoft.com/Notes.Read',
+  async calendars(get) {
+    const list = await get(`${GRAPH}/me/onenote/sections?$select=id,displayName&$expand=parentNotebook($select=displayName)&$top=100`);
+    return (list.value ?? []).map((s) => ({ remoteId: String(s.id), name: [s.parentNotebook?.displayName, s.displayName].filter(Boolean).join(' · ').slice(0, 40) || 'Section', primary: false }));
+  },
+  // known maps a page's id to when it last changed, as kept on the hub; only changed pages are fetched again.
+  async events(get, remoteId, known) {
+    const q = new URLSearchParams({ $select: 'id,title,lastModifiedDateTime', $orderby: 'lastModifiedDateTime desc', $top: String(MAX_PAGES) });
+    const list = await get(`${GRAPH}/me/onenote/sections/${encodeURIComponent(remoteId)}/pages?${q}`);
+    const out = [];
+    for (const pg of (list.value ?? []).slice(0, MAX_PAGES)) {
+      if (!pg.id) continue;
+      const at = Date.parse(pg.lastModifiedDateTime) || 0;
+      const same = known?.get(String(pg.id)) === at;
+      const html = same ? null : await get(`${GRAPH}/me/onenote/pages/${encodeURIComponent(pg.id)}/content`, { accept: 'text/html' });
+      out.push({ remoteId: String(pg.id), at, text: same ? null : [String(pg.title ?? '').trim(), htmlText(html)].filter(Boolean).join('\n\n') });
+    }
+    return out;
+  },
+  async write() { throw Object.assign(new Error('read_only'), { code: 'read_only' }); },
+};
+export const createMicrosoftNotes = (vault, opts) => createDeviceSignIn(vault, microsoftNotesProvider, opts);
+
+// A page's HTML to plain text: blocks become lines, list items get a dot, every tag is dropped and
+// entities are read. Nothing of the HTML survives, so nothing in it can run on a screen.
+const ENTITY = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+export function htmlText(html) {
+  return String(html ?? '')
+    .replace(/<(script|style|head|title)\b[\s\S]*?<\/\1\s*>/gi, '')
+    .replace(/<li\b[^>]*>/gi, '\n• ')
+    .replace(/<br\s*\/?>|<\/(p|div|h[1-6]|tr|table|ul|ol)\s*>/gi, '\n')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&(#x[0-9a-f]{1,6}|#\d{1,7}|[a-z]{2,6});/gi, (m, e) => {
+      if (e[0] !== '#') return ENTITY[e.toLowerCase()] ?? m;
+      const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : Number(e.slice(1));
+      return n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : '';
+    })
+    .replace(/[\0-\x09\x0b-\x1f\x7f\p{Cf}\u2028\u2029]/gu, ' ')
+    .split('\n').map((l) => l.replace(/[ \t]+/g, ' ').trim()).join('\n')
+    .replace(/\n{3,}/g, '\n\n').trim();
+}

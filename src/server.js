@@ -12,6 +12,7 @@ import { createLinks, HOME_TZ } from './links.js';
 import { addNote, listNotes, MAX_NOTE_BYTES, pinNote, pinnedFor, removeNote, updateNote } from './notes.js';
 import { addList, dueToday, listsFor, listTodos, prepareAddTodo, prepareDone, prepareRemoveTodo, prepareUpdateTodo, removeList, renameList, saveAddTodo, saveDone, saveRemoveTodo, saveUpdateTodo } from './todos.js';
 import { createListLinks } from './listlinks.js';
+import { createNoteLinks } from './notelinks.js';
 import { createPasskeys, listPasskeys, relyingParty, removePasskey } from './passkeys.js';
 import { addMember, clearPin, getMember, listMembers, membersWithPin, removeMember, setPin, updateMember, HAS_PIN } from './members.js';
 
@@ -109,10 +110,10 @@ export function homeNameProblem(name) {
 }
 
 const ROLE_WORD = { admin: 'an Admin', adult: 'an Adult', child: 'a Child' };
-const PROVIDER_NAME = { google: 'Google', microsoft: 'Microsoft', microsoft_todo: 'Microsoft To Do' };
+const PROVIDER_NAME = { google: 'Google', microsoft: 'Microsoft', microsoft_todo: 'Microsoft To Do', microsoft_notes: 'OneNote' };
 const actorOf = (w) => w.admin?.name ?? (w.profile.kind === 'member' ? w.profile.name : w.profile.kind === 'guest' ? 'Guest' : 'Household');
 
-export function createHub({ db, weather, vault, links = createLinks(db, vault), listLinks = createListLinks(db, vault), publicDir, allowedHosts = [] }) {
+export function createHub({ db, weather, vault, links = createLinks(db, vault), listLinks = createListLinks(db, vault), noteLinks = createNoteLinks(db, vault), publicDir, allowedHosts = [] }) {
   publicDir = resolve(publicDir);
   const passkeys = createPasskeys(db);
   const homeName = () => getSetting(db, 'home_name') ?? 'irori';
@@ -294,12 +295,13 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       return send(res, 200, { self: false });
     }
 
-    // Linked calendars and lists: the household's are an admin's to manage; a member's are theirs, or an admin's.
-    const linkBase = ['/api/links', '/api/listlinks'].find((b) => path === b || path.startsWith(`${b}/`));
+    // Linked calendars, lists and notes: the household's are an admin's to manage; a member's are theirs, or an admin's.
+    // Only calendars have ICS links and "Add events here"; lists are always two-way and notes read-only.
+    const LINKED = { '/api/links': [links, 'calendar', ''], '/api/listlinks': [listLinks, 'list', '_todo'], '/api/notelinks': [noteLinks, 'section', '_notes'] };
+    const linkBase = Object.keys(LINKED).find((b) => path === b || path.startsWith(`${b}/`));
     if (linkBase) {
-      const forLists = linkBase === '/api/listlinks';
-      const L = forLists ? listLinks : links;
-      const thing = forLists ? 'list' : 'calendar';
+      const [L, thing, suffix] = LINKED[linkBase];
+      const notCalendars = linkBase !== '/api/links';
       const raw = req.method === 'GET' ? query.get('owner') : null;
       const body = req.method === 'GET' ? {} : await readJson(req);
       const ownerIn = raw ?? body.owner;
@@ -314,28 +316,28 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       if (rest === '' && req.method === 'GET') return send(res, 200, { links: L.list(owner), ready: Object.fromEntries(Object.entries(L.providers).map(([k, p]) => [k, p.appStatus().saved])) });
       // Signing in at Google or Microsoft with a code: start, ask how it's going, then keep what was picked.
       const signIn = rest.match(/^\/([a-z]{1,20})\/(start|poll|finish|allow)$/);
-      if (signIn && req.method === 'POST' && Object.hasOwn(L.providers, signIn[1]) && !(forLists && signIn[2] === 'allow')) {
+      if (signIn && req.method === 'POST' && Object.hasOwn(L.providers, signIn[1]) && !(notCalendars && signIn[2] === 'allow')) {
         const [, name, step] = signIn;
         const p = L.providers[name];
         let r;
         try {
-          r = step === 'start' ? await p.start(owner, { write: body.write === true && !forLists })
+          r = step === 'start' ? await p.start(owner, { write: body.write === true && !notCalendars })
             : step === 'poll' ? await p.poll(String(body.flowId ?? ''), owner)
             : step === 'allow' ? await links.allowWrite({ provider: name, owner, flowId: body.flowId, calendarId: body.calendarId })
             : await L.addAccount({ provider: name, owner, flowId: body.flowId, remoteIds: body.remoteIds });
         } catch (err) { r = { error: err.code && /^[a-z_]+$/.test(err.code) ? err.code : `${name}_unreachable` }; }
-        const service = forLists ? PROVIDER_NAME[`${name}_todo`] : PROVIDER_NAME[name];
+        const service = PROVIDER_NAME[`${name}${suffix}`];
         if (step === 'allow' && !r.error) audit(db, by, `Let the hub add events to ${r.link.name} (${service}, ${r.account}) for ${ownerName}`);
         if (step === 'finish' && !r.error) audit(db, by, `Signed in the ${service} account ${r.account} for ${ownerName}, ${r.added} ${thing}${r.added === 1 ? '' : 's'}`);
         return linkReply(r, step === 'finish' ? 201 : 200);
       }
-      if (rest === '' && req.method === 'POST' && !forLists) {
+      if (rest === '' && req.method === 'POST' && !notCalendars) {
         const r = await links.add({ owner, name: body.name, url: body.url });
         if (!r.error) audit(db, by, `Linked the calendar ${r.link.name} for ${ownerName}`);
         return linkReply(r, 201);
       }
       const one = rest.match(/^\/(\d{1,9})(\/sync|\/write)?$/);
-      if (one?.[2] === '/write' && req.method === 'POST' && !forLists) {
+      if (one?.[2] === '/write' && req.method === 'POST' && !notCalendars) {
         const on = body.on === true;
         const r = links.setWritable(owner, Number(one[1]), on);
         if (!r.error) audit(db, by, on ? `Picked ${r.link.name} for new events for ${ownerName}` : `Stopped adding events to ${r.link.name} for ${ownerName}`);

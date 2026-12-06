@@ -318,6 +318,10 @@ test('linked lists: managed like linked calendars, and a to-do is changed at its
   assert.equal((await call('POST', '/api/listlinks/microsoft/start', { owner: 'home' }, cookie)).error, 'no_app_key');
   assert.equal((await call('POST', '/api/listlinks/google/start', { owner: 'home' }, cookie)).status, 404, 'not built yet');
   assert.equal((await call('POST', '/api/listlinks', { owner: 'home', name: 'x', url: 'https://example.com/a.ics' }, cookie)).status, 404, 'no ICS for lists');
+  assert.deepEqual((await get('/api/notelinks?owner=home', cookie)).ready, { microsoft: false });
+  assert.equal((await call('POST', '/api/notelinks/microsoft/start', { owner: 'home' }, cookie)).error, 'no_app_key');
+  assert.equal((await call('POST', '/api/notelinks/microsoft/allow', { owner: 'home', flowId: 'x' }, cookie)).status, 404, 'linked notes are read-only');
+  assert.equal((await call('POST', '/api/notelinks/1/write', { owner: 'home', on: true }, cookie)).status, 404);
   const acc = Number(db.prepare("INSERT INTO accounts (owner_id, provider, label, created_at) VALUES (NULL, 'microsoft_todo', 'x@outlook.com', 0)").run().lastInsertRowid);
   const id = Number(db.prepare("INSERT INTO lists (owner_id, name, created_at, account_id, remote_id) VALUES (NULL, 'Chores', 0, ?, 'L1')").run(acc).lastInsertRowid);
   assert.equal((await call('POST', `/api/listlinks/${id}/write`, { owner: 'home', on: true }, cookie)).status, 404, 'lists are always two-way');

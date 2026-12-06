@@ -42,12 +42,14 @@ export function cleanStrokes(v) {
   return out.some((s) => !s.e) ? out : null; // an eraser alone writes nothing
 }
 
+// A linked note (from OneNote) can be pinned here but is changed only there.
 function view(db, n, profile) {
   const by = n.created_by ? db.prepare('SELECT name FROM members WHERE id = ?').get(n.created_by)?.name : null;
+  const linked = n.source_id !== null;
   return {
-    id: n.id, kind: n.kind, mine: n.owner_id !== null, pinned: !!n.pinned, by: by ?? 'Household', updatedAt: n.updated_at,
+    id: n.id, kind: n.kind, mine: n.owner_id !== null, pinned: !!n.pinned, by: linked ? 'OneNote' : by ?? 'Household', updatedAt: n.updated_at,
     ...(n.kind === 'text' ? { text: n.body } : { strokes: JSON.parse(n.body) }),
-    canWrite: !childBlocked(profile, n.owner_id),
+    linked, canWrite: !linked && !childBlocked(profile, n.owner_id), canPin: !childBlocked(profile, n.owner_id),
   };
 }
 
@@ -56,11 +58,15 @@ function noteOf(db, profile, id) {
   if (profile.kind === 'guest' || !Number.isSafeInteger(id)) return undefined;
   return db.prepare(`SELECT * FROM notes WHERE id = ? AND (${visible})`).get(id, me(profile)?.id ?? -1);
 }
-function writable(db, profile, id) {
+function pinnable(db, profile, id) {
   const n = noteOf(db, profile, id);
   if (!n) return { error: 'not_found' };
   if (childBlocked(profile, n.owner_id)) return { error: 'read_only' };
   return { note: n };
+}
+function writable(db, profile, id) {
+  const found = pinnable(db, profile, id);
+  return found.note?.source_id != null ? { error: 'linked' } : found;
 }
 
 // Newest first, eight to a page.
@@ -87,7 +93,7 @@ export function addNote(db, profile, input, now = Date.now()) {
   if (childBlocked(profile, owner)) return { error: 'read_only' };
   const b = bodyOf(input.kind, input);
   if (b.error) return b;
-  if (db.prepare('SELECT COUNT(*) AS n FROM notes WHERE owner_id IS ?').get(owner).n >= MAX_NOTES) return { error: 'too_many' };
+  if (db.prepare('SELECT COUNT(*) AS n FROM notes WHERE owner_id IS ? AND source_id IS NULL').get(owner).n >= MAX_NOTES) return { error: 'too_many' }; // linked notes don't count
   const id = Number(db.prepare('INSERT INTO notes (owner_id, kind, body, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
     .run(owner, input.kind, b.body, me(profile)?.id ?? null, now, now).lastInsertRowid);
   return { note: view(db, db.prepare('SELECT * FROM notes WHERE id = ?').get(id), profile) };
@@ -113,7 +119,7 @@ export function removeNote(db, profile, id) {
 // One pinned note per owner: pinning one unpins the others of the same owner.
 export function pinNote(db, profile, id, pinned) {
   if (typeof pinned !== 'boolean') return { error: 'bad_value' };
-  const found = writable(db, profile, id);
+  const found = pinnable(db, profile, id);
   if (found.error) return found;
   db.exec('BEGIN');
   try {
