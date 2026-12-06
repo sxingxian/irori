@@ -1,6 +1,7 @@
-// To-do lists linked from outside (Microsoft To Do first). Each picked list becomes a two-way copy on the
+// To-do lists linked from outside (Microsoft To Do and Notion databases). Each picked list becomes a two-way copy on the
 // hub: refreshed every 5 minutes, and changes made on the hub are made there first.
 import { createMicrosoftTodo } from './microsoft.js';
+import { createNotion } from './notion.js';
 import { HOME_TZ } from './links.js';
 import { clean, createLinked } from './linked.js';
 
@@ -41,7 +42,7 @@ const LISTS = {
   },
 };
 
-export function createListLinks(db, vault, { tz = HOME_TZ, now = () => Date.now(), providers = { microsoft: createMicrosoftTodo(vault) } } = {}) {
+export function createListLinks(db, vault, { tz = HOME_TZ, now = () => Date.now(), providers = { microsoft: createMicrosoftTodo(vault), notion: createNotion() } } = {}) {
   const linked = createLinked(db, vault, LISTS, { tz, now, providers });
   // Ticking is a change like any other at the service.
   const writeTodo = (listId, action, taskId, value) => linked.write(listId, action === 'done' ? 'update' : action, taskId, value);

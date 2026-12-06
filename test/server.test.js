@@ -314,10 +314,11 @@ test('linked lists: managed like linked calendars, and a to-do is changed at its
   await call('POST', '/api/profile', { to: 'household' }, cookie);
   assert.equal((await get('/api/listlinks?owner=home', cookie)).error, 'admin_required');
   await call('POST', '/api/admin', { pin: '4719' }, cookie);
-  assert.deepEqual((await get('/api/listlinks?owner=home', cookie)).ready, { microsoft: false });
+  assert.deepEqual((await get('/api/listlinks?owner=home', cookie)).ready, { microsoft: false, notion: true }, 'Notion needs no app key: each link brings its own');
   assert.equal((await call('POST', '/api/listlinks/microsoft/start', { owner: 'home' }, cookie)).error, 'no_app_key');
   assert.equal((await call('POST', '/api/listlinks/google/start', { owner: 'home' }, cookie)).status, 404, 'not built yet');
   assert.equal((await call('POST', '/api/listlinks', { owner: 'home', name: 'x', url: 'https://example.com/a.ics' }, cookie)).status, 404, 'no ICS for lists');
+  assert.equal((await call('POST', '/api/listlinks/notion/start', { owner: 'home', token: 'not-a-key' }, cookie)).error, 'bad_notion_key', 'checked before anything is sent to Notion');
   assert.deepEqual((await get('/api/notelinks?owner=home', cookie)).ready, { microsoft: false });
   assert.equal((await call('POST', '/api/notelinks/microsoft/start', { owner: 'home' }, cookie)).error, 'no_app_key');
   assert.equal((await call('POST', '/api/notelinks/microsoft/allow', { owner: 'home', flowId: 'x' }, cookie)).status, 404, 'nothing to allow: linked notes are two-way from the first sign-in');

@@ -414,7 +414,7 @@
    <li>Open the <a href="https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" target="_blank" rel="noopener noreferrer">Microsoft Entra admin center</a>, App registrations, <b>New registration</b>. Name it, for example “irori home”.</li>
    <li>For who can use it, pick <b>Accounts in any organizational directory and personal Microsoft accounts</b>. Leave the redirect address empty and register.</li>
    <li>In Authentication, set <b>Allow public client flows</b> to Yes and save.</li>
-   <li>In API permissions, add Microsoft Graph, Delegated, <b>Calendars.Read</b>.</li>
+   <li>In API permissions, add Microsoft Graph, Delegated, for what this home will link: <b>Calendars.ReadWrite</b>, <b>Tasks.ReadWrite</b> (To Do), <b>Notes.ReadWrite</b> (OneNote).</li>
    <li>Copy the <b>Application (client) ID</b> from Overview here. No secret is needed.</li>
   </ol>
   <label class="lbl" for="mappId">Application (client) ID</label>
@@ -430,6 +430,17 @@
 <div class="ov" id="gSheet" role="dialog" aria-modal="true" aria-labelledby="gT" hidden>
  <div class="sheet gl wide" tabindex="-1">
   <h2 id="gT">Sign in with Google</h2>
+  <form id="gKeyStep" hidden>
+   <p class="meta">Notion links with a key from your own Notion workspace. irori sees only what you share with it.</p>
+   <ol class="steps">
+    <li>Open <a href="https://www.notion.so/profile/integrations" target="_blank" rel="noopener noreferrer">notion.so/profile/integrations</a>, <b>New integration</b>, type <b>Internal</b>. Name it, for example “irori home”.</li>
+    <li>In its Capabilities, keep <b>Read</b>, <b>Update</b> and <b>Insert content</b>. Copy the <b>Internal integration secret</b>.</li>
+    <li>In Notion, open each database irori should show, then <b>•••</b>, <b>Connections</b>, and add the integration.</li>
+   </ol>
+   <label class="lbl" for="gKey">Internal integration secret</label>
+   <input class="f" id="gKey" type="password" maxlength="100" autocomplete="off" spellcheck="false" placeholder="ntn_…" required>
+   <p class="meta">Saved encrypted on the hub, never shown again. Delete the integration in Notion to stop it at any time.</p>
+  </form>
   <div id="gStep1">
    <p class="meta">On any phone or computer, go to <a id="gLink" href="https://www.google.com/device" target="_blank" rel="noopener noreferrer">google.com/device</a> and enter this code.</p>
    <p class="gcode num" id="gCode" aria-live="polite"></p>
@@ -440,7 +451,7 @@
    <h3 id="gPickH">Calendars to show</h3>
    <div class="rows" id="gCals"></div>
   </form>
-  <div class="acts"><button class="pill solid" type="submit" form="gStep2" id="gAdd" hidden>Add</button><button class="pill" type="button" id="gCancel">Cancel</button></div>
+  <div class="acts"><button class="pill solid" type="submit" form="gKeyStep" id="gKeyGo" hidden>Continue</button><button class="pill solid" type="submit" form="gStep2" id="gAdd" hidden>Add</button><button class="pill" type="button" id="gCancel">Cancel</button></div>
  </div>
 </div>
 

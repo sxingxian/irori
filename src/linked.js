@@ -31,7 +31,8 @@ export function createLinked(db, vault, kind, { tz, now, providers }) {
   const alive = (id) => !!db.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).get(id);
   // A new refresh token from the service replaces the old one, unless the account went away meanwhile.
   const keep = (accountId, refresh) => { if (refresh && db.prepare('SELECT 1 FROM accounts WHERE id = ?').get(accountId)) vault.set(token(accountId), refresh); };
-  const problem = (err, service, more = []) => ([...KNOWN, ...more].includes(err.code) ? err.code : `${service}_unreachable`);
+  // A service may name its own problems (notion_not_shared); anything else is "couldn't reach it".
+  const problem = (err, service, more = []) => ([...KNOWN, ...more].includes(err.code) || String(err.code).startsWith(`${service}_`) ? err.code : `${service}_unreachable`);
 
   async function addAccount({ provider, owner, flowId, remoteIds }) {
     const p = providers[provider];

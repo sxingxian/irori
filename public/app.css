@@ -232,7 +232,7 @@ main{padding:28px clamp(18px,3vw,44px) 140px;max-width:1360px;width:100%}
 .lists button{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;min-height:52px;padding:0 16px;border-radius:16px;font-size:17px;font-weight:500;text-align:left}
 .lists button:hover{background:var(--step)}
 .lists button[aria-current=true]{background:var(--ink);color:var(--bg)}
-.lists button small{font-size:14px;opacity:.6}.lists .mine{font-size:13px;opacity:.6;font-weight:400}
+.lists button small{font-size:14px;opacity:.6}.lists .mine{font-size:13px;opacity:.6;font-weight:400;white-space:nowrap}
 .cardh{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .tds{display:grid;gap:4px;margin-top:14px}.tds .r{margin-top:0}
 #doneH{margin-top:24px;color:var(--mute)}
