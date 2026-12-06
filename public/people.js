@@ -31,7 +31,7 @@ function render() {
   if (document.activeElement !== $('#homeName')) $('#homeName').value = me.homeName;
   $('#profAv').innerHTML = p.kind === 'member' ? initial(p.name) : p.kind === 'guest' ? 'G' : 'H';
   $('#profName').textContent = p.kind === 'member' ? p.name : p.kind === 'guest' ? 'Guest' : 'Household';
-  onChange(p);
+  onChange(p, me.members);
   renderSettings();
   if (!$('#profiles').hidden) renderProfiles();
 }

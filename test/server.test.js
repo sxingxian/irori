@@ -309,6 +309,30 @@ test('the picked outside calendar is written there first; if that fails nothing 
   await call('DELETE', `/api/links/${id}`, { owner: 'home' }, cookie);
 });
 
+test('to-do lists follow the profile on the screen, and Today shows what’s due', async () => {
+  const cookie = adminCookie;
+  await call('POST', '/api/profile', { to: 'household' }, cookie);
+  const list = await call('POST', '/api/lists', { name: 'Chores' }, cookie);
+  assert.equal(list.status, 201);
+  const { today } = await get('/api/today', cookie);
+  assert.match(today, /^\d{4}-\d\d-\d\d$/);
+  const t = await call('POST', `/api/lists/${list.list.id}/todos`, { text: 'Bins out', due: today }, cookie);
+  assert.equal(t.status, 201);
+  assert.deepEqual((await get('/api/today', cookie)).todos.map((x) => x.text), ['Bins out']);
+  assert.equal((await call('PUT', `/api/todos/${t.todo.id}/done`, { done: true }, cookie)).todo.done, true);
+  assert.deepEqual((await get('/api/today', cookie)).todos, []);
+  assert.equal((await get(`/api/lists/${list.list.id}/todos`, cookie)).done.total, 1);
+  assert.equal((await call('POST', '/api/lists', { name: 'chores' }, cookie)).status, 409);
+
+  await call('POST', '/api/profile', { to: 'guest' }, cookie);
+  assert.deepEqual((await get('/api/lists', cookie)).lists, []);
+  assert.equal((await get(`/api/lists/${list.list.id}/todos`, cookie)).status, 404);
+  assert.equal((await call('DELETE', `/api/todos/${t.todo.id}`, {}, cookie)).status, 404);
+
+  await call('POST', '/api/profile', { to: 'household' }, cookie);
+  assert.equal((await call('DELETE', `/api/lists/${list.list.id}`, {}, cookie)).status, 200);
+});
+
 test('changing your own PIN needs the current one and signs out its other screens', async () => {
   const [admin] = (await get('/api/me', adminCookie)).members;
   const other = cookieOf(await json('POST', '/api/session', { pin: '4719' }));

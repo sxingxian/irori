@@ -8,7 +8,8 @@ import {
 import { audit, auditPage } from './audit.js';
 import { getSetting, setSetting } from './db.js';
 import { listEvents, prepareAdd, prepareRemove, prepareUpdate, saveAdd, saveRemove, saveUpdate, setShared } from './calendar.js';
-import { createLinks } from './links.js';
+import { createLinks, HOME_TZ } from './links.js';
+import { addList, addTodo, dueToday, listsFor, listTodos, removeList, removeTodo, renameList, setDone, updateTodo } from './todos.js';
 import { createPasskeys, listPasskeys, relyingParty, removePasskey } from './passkeys.js';
 import { addMember, clearPin, getMember, listMembers, membersWithPin, removeMember, setPin, updateMember, HAS_PIN } from './members.js';
 
@@ -375,6 +376,25 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       if (!result.error) audit(db, who.profile.name, shared ? 'Shared their calendar with the household' : 'Stopped sharing their calendar');
       return calReply(result);
     }
+
+    // To-do lists follow whoever uses the screen, like the calendar. The hub decides what they see and change.
+    const TODO_STATUS = { not_found: 404, read_only: 403, name_taken: 409 };
+    const todoReply = (result, ok = 200) => (result.error ? send(res, TODO_STATUS[result.error] ?? 422, { error: result.error }) : send(res, ok, result));
+    if (route === 'GET /api/lists') return todoReply({ lists: listsFor(db, who.profile) });
+    if (route === 'POST /api/lists') return todoReply(addList(db, who.profile, await readJson(req)), 201);
+    if (route === 'GET /api/today') {
+      const today = new Intl.DateTimeFormat('en-CA', { timeZone: HOME_TZ }).format(new Date());
+      return todoReply({ today, ...dueToday(db, who.profile, today) });
+    }
+    const lst = path.match(/^\/api\/lists\/(\d{1,9})(\/todos)?$/);
+    if (lst && !lst[2] && req.method === 'PATCH') return todoReply(renameList(db, who.profile, Number(lst[1]), await readJson(req)));
+    if (lst && !lst[2] && req.method === 'DELETE') return todoReply(removeList(db, who.profile, Number(lst[1])));
+    if (lst && lst[2] && req.method === 'GET') return todoReply(listTodos(db, who.profile, Number(lst[1]), { openPage: Number(query.get('open')), donePage: Number(query.get('done')) }));
+    if (lst && lst[2] && req.method === 'POST') return todoReply(addTodo(db, who.profile, Number(lst[1]), await readJson(req)), 201);
+    const td = path.match(/^\/api\/todos\/(\d{1,12})(\/done)?$/);
+    if (td && !td[2] && req.method === 'PATCH') return todoReply(updateTodo(db, who.profile, Number(td[1]), await readJson(req)));
+    if (td && !td[2] && req.method === 'DELETE') return todoReply(removeTodo(db, who.profile, Number(td[1])));
+    if (td && td[2] && req.method === 'PUT') return todoReply(setDone(db, who.profile, Number(td[1]), (await readJson(req)).done));
 
     if (!who.admin) return send(res, 403, { error: 'admin_required' });
     const by = who.admin.name;

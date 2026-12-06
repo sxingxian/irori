@@ -106,6 +106,27 @@ const MIGRATIONS = [
   `ALTER TABLE accounts ADD COLUMN can_write INTEGER NOT NULL DEFAULT 0 CHECK (can_write IN (0, 1));
    ALTER TABLE calendars ADD COLUMN writable INTEGER NOT NULL DEFAULT 0 CHECK (writable IN (0, 1));
    ALTER TABLE events ADD COLUMN remote_id TEXT;`,
+  // To-do lists, kept on the hub: the household's (owner_id NULL) and each member's own, which only they see.
+  // A to-do may have a day it's due and someone it's for; the Today card on Now shows what's due.
+  `CREATE TABLE lists (
+     id INTEGER PRIMARY KEY,
+     owner_id INTEGER REFERENCES members(id) ON DELETE CASCADE,
+     name TEXT NOT NULL,
+     created_at INTEGER NOT NULL
+   ) STRICT;
+   CREATE TABLE todos (
+     id INTEGER PRIMARY KEY,
+     list_id INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
+     text TEXT NOT NULL,
+     due TEXT,
+     for_id INTEGER REFERENCES members(id) ON DELETE SET NULL,
+     done_at INTEGER,
+     created_by INTEGER REFERENCES members(id) ON DELETE SET NULL,
+     created_at INTEGER NOT NULL,
+     updated_at INTEGER NOT NULL
+   ) STRICT;
+   CREATE INDEX todos_by_list ON todos (list_id, done_at);
+   CREATE INDEX todos_by_due ON todos (due) WHERE done_at IS NULL;`,
 ];
 
 export function openDb(file) {
