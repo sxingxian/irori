@@ -10,11 +10,14 @@ const MSG = {
   too_many: 'That’s the most notes this can hold. Remove some first.',
   read_only: 'You can read this note, but not change it.',
   not_found: 'That note is gone. It may have been removed on another screen.',
-  linked: 'This note comes from OneNote. Remove it there.',
-  too_long_to_edit: 'This page is too long to edit here without losing the rest. Change it in OneNote.',
-  no_write_access: 'OneNote refused the change. Unlink the section and link it again in Settings.',
-  signin_expired: 'The OneNote sign-in expired. Link the section again in Settings, Integrations.',
+  linked: 'This note comes from another app. Remove it there.',
+  too_long_to_edit: 'This page can’t be edited here without losing some of it. Change it where it came from.',
+  no_write_access: 'The other app refused the change. Unlink it and link it again in Settings.',
+  signin_expired: 'The sign-in for this note expired. Link it again in Settings, Integrations.',
   microsoft_unreachable: 'OneNote didn’t answer, so nothing changed. Try again in a minute.',
+  notion_unreachable: 'Notion didn’t answer, so nothing changed. Try again in a minute.',
+  notion_not_shared: 'Notion no longer shares this page with irori. Share it again in Notion.',
+  notion_refused: 'Notion refused the change. The page may have changed there; it refreshes within 5 minutes.',
   vault_locked: 'Saved keys are locked on the hub. An admin can fix it in Settings, Security.',
 };
 const WIDTH = { 1: 2.5, 2: 6 }; // at 800 px wide
@@ -93,6 +96,12 @@ function setMode(m) {
   for (const b of document.querySelectorAll('#tools [data-mode]')) b.setAttribute('aria-pressed', b.dataset.mode === m);
   if (m === 'ink') requestAnimationFrame(redraw); else $('#noteTx').focus();
 }
+// OneNote pages are made again from the text, so formatting goes; Notion pages keep their markdown.
+function linkedState(n) {
+  if (!n.canWrite) return `From ${n.by}. It can’t be edited here without losing some of it, so change it in ${n.by}.`;
+  return n.by === 'Notion' ? 'From Notion. Saving changes the page there too. The first line is its title. Remove it in Notion.'
+    : `From ${n.by}. Saving replaces the page there with this text, so pictures and formatting in it are lost. Remove it in ${n.by}.`;
+}
 function drawState() {
   const child = profile.role === 'child';
   $('#noteMine').hidden = !!open || profile.kind !== 'member' || child;
@@ -101,7 +110,7 @@ function drawState() {
   $('#saveNote').hidden = !canWrite();
   $('#noteTx').readOnly = !canWrite();
   $('#noteState').textContent = !open ? (mine || child ? 'A new note only you will see.' : 'A new note for everyone at home, except guests.')
-    : open.linked ? (open.canWrite ? 'From OneNote. Saving replaces the page there with this text, so pictures and formatting in it are lost. Remove it in OneNote.' : 'From OneNote. It’s too long to edit here without losing the rest, so change it in OneNote.') : !open.canWrite ? 'You can read this note, but not change it.' : open.mine ? 'Only you see this note.' : 'Everyone at home sees this note, except guests.';
+    : open.linked ? linkedState(open) : !open.canWrite ? 'You can read this note, but not change it.' : open.mine ? 'Only you see this note.' : 'Everyone at home sees this note, except guests.';
 }
 function startNew() {
   open = null;

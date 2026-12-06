@@ -32,7 +32,7 @@ const MSG = {
   pick_a_list: 'Pick at least one list.',
   too_many_lists: 'Up to 12 lists each, counting lists made on the hub.',
   pick_a_section: 'Pick at least one section.',
-  too_many_sections: 'Up to 5 OneNote sections each.',
+  too_many_sections: 'Up to 5 sections or pages each.',
 };
 const ERR = { signin_expired: 'Sign-in expired. Remove it and sign in again', bad_app_key: 'The home’s app key was refused', no_app_key: 'The home’s app key is gone', google_unreachable: 'Couldn’t reach Google on the last try', microsoft_unreachable: 'Couldn’t reach Microsoft on the last try', link_unreachable: 'Couldn’t reach it on the last try', link_too_large: 'Too large to read', not_a_calendar: 'Not an ICS calendar any more', link_refused: 'Link refused', vault_locked: 'Saved keys are locked', notion_unreachable: 'Couldn’t reach Notion on the last try', notion_not_shared: 'No longer shared with the integration in Notion', notion_not_a_list: 'Its done column is gone in Notion' };
 // The sign-in page each service uses. Fixed here, not taken from the hub's reply.
@@ -62,18 +62,20 @@ const KINDS = {
     note: (who, name) => (who === 'home' ? 'Everyone at home sees these, except guests. Changes made on the hub go back to To Do or Notion too.' : `${name ? `${esc(name)}’s own` : 'Your own'} lists, seen only when ${name ? esc(name) : 'you'} use${name ? 's' : ''} the screen. Changes go back to where they came from.`),
     write: null, // linked lists are always two-way
     pick: 'Pick the lists this home should show.', pickH: 'Lists to show', pickError: 'pick_a_list',
+    share: 'database irori should show',
     linked: (r) => `Linked ${r.added} list${r.added === 1 ? '' : 's'} from ${r.account}. They refresh every 5 minutes.`,
     removed: (l) => `Unlinked “${l.name}”. It’s still in ${l.kind === 'notion' ? 'Notion' : 'Microsoft To Do'}.`,
   },
   notes: {
-    api: '/api/notelinks', providers: ['microsoft'], ics: false,
-    service: () => 'OneNote', signIn: () => 'Link OneNote',
+    api: '/api/notelinks', providers: ['microsoft', 'notion'], ics: false,
+    service: (k) => (k === 'notion' ? 'Notion' : 'OneNote'), signIn: (k) => (k === 'notion' ? 'Link Notion' : 'Link OneNote'),
     count: (n) => `${n} page${n === 1 ? '' : 's'}`, empty: 'No linked notes. Notes on the hub work without any.',
-    note: (who, name) => (who === 'home' ? 'Everyone at home sees these, except guests. The newest 50 pages of each section show as notes, and edits go back to OneNote.' : `${name ? `${esc(name)}’s own` : 'Your own'} OneNote sections, seen only when ${name ? esc(name) : 'you'} use${name ? 's' : ''} the screen. Edits go back to OneNote.`),
+    note: (who, name) => (who === 'home' ? 'Everyone at home sees these, except guests. The newest 50 pages of each OneNote section, or inside each Notion page, show as notes, and edits go back there.' : `${name ? `${esc(name)}’s own` : 'Your own'} OneNote sections and Notion pages, seen only when ${name ? esc(name) : 'you'} use${name ? 's' : ''} the screen. Edits go back there.`),
     write: null, // always two-way
-    pick: 'Pick the sections this home should show.', pickH: 'Sections to show', pickError: 'pick_a_section',
-    linked: (r) => `Linked ${r.added} section${r.added === 1 ? '' : 's'} from ${r.account}. They refresh every 5 minutes.`,
-    removed: (l) => `Unlinked “${l.name}”. It’s still in OneNote.`,
+    pick: 'Pick where the notes are. Pages inside a Notion page each become a note.', pickH: 'Sections and pages', pickError: 'pick_a_section',
+    share: 'page that holds the notes', // what to share with the Notion integration
+    linked: (r) => `Linked ${r.added === 1 ? 'one place' : `${r.added} places`} with notes from ${r.account}. They refresh every 5 minutes.`,
+    removed: (l) => `Unlinked “${l.name}”. It’s still in ${l.kind === 'notion' ? 'Notion' : 'OneNote'}.`,
   },
 };
 const ICON = {
@@ -268,6 +270,7 @@ function askKey(v, provider) {
   flow = { v, provider, owner: v.owner, until: Date.now() + 10 * 60_000 };
   $('#gT').textContent = KINDS[v.kind].signIn(provider);
   $('#gKeyStep').reset();
+  $('#gShare').textContent = KINDS[v.kind].share;
   for (const [id, show] of [['gKeyStep', 1], ['gKeyGo', 1], ['gStep1', 0], ['gStep2', 0], ['gAdd', 0]]) $(`#${id}`).hidden = !show;
   $('#app').inert = true;
   $('#gSheet').hidden = false;

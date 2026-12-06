@@ -389,7 +389,7 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
     }
 
     // To-do lists follow whoever uses the screen, like the calendar. The hub decides what they see and change.
-    const TODO_STATUS = { not_found: 404, read_only: 403, linked: 403, too_long_to_edit: 409, no_write_access: 403, notion_no_date: 409, notion_not_shared: 404, notion_not_a_list: 409, notion_unreachable: 502, name_taken: 409, vault_locked: 503, microsoft_unreachable: 502 };
+    const TODO_STATUS = { not_found: 404, read_only: 403, linked: 403, too_long_to_edit: 409, no_write_access: 403, notion_no_date: 409, notion_not_shared: 404, notion_not_a_list: 409, notion_refused: 409, notion_unreachable: 502, name_taken: 409, vault_locked: 503, microsoft_unreachable: 502 };
     const todoReply = (result, ok = 200) => (result.error ? send(res, TODO_STATUS[result.error] ?? 422, { error: result.error }) : send(res, ok, result));
     if (route === 'GET /api/lists') return todoReply({ lists: listsFor(db, who.profile) });
     if (route === 'POST /api/lists') return todoReply(addList(db, who.profile, await readJson(req)), 201);
