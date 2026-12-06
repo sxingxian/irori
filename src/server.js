@@ -9,6 +9,7 @@ import { audit, auditPage } from './audit.js';
 import { getSetting, setSetting } from './db.js';
 import { listEvents, prepareAdd, prepareRemove, prepareUpdate, saveAdd, saveRemove, saveUpdate, setShared } from './calendar.js';
 import { createLinks, HOME_TZ } from './links.js';
+import { addNote, listNotes, MAX_NOTE_BYTES, pinNote, pinnedFor, removeNote, updateNote } from './notes.js';
 import { addList, addTodo, dueToday, listsFor, listTodos, removeList, removeTodo, renameList, setDone, updateTodo } from './todos.js';
 import { createPasskeys, listPasskeys, relyingParty, removePasskey } from './passkeys.js';
 import { addMember, clearPin, getMember, listMembers, membersWithPin, removeMember, setPin, updateMember, HAS_PIN } from './members.js';
@@ -58,12 +59,12 @@ function sessionCookie(req, token, maxAgeSeconds) {
   return `${COOKIE}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAgeSeconds}${secure}`;
 }
 
-async function readJson(req) {
+async function readJson(req, max = MAX_BODY) {
   let size = 0;
   const chunks = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > MAX_BODY) throw Object.assign(new Error('too large'), { status: 413 });
+    if (size > max) throw Object.assign(new Error('too large'), { status: 413 });
     chunks.push(chunk);
   }
   try {
@@ -395,6 +396,15 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
     if (td && !td[2] && req.method === 'PATCH') return todoReply(updateTodo(db, who.profile, Number(td[1]), await readJson(req)));
     if (td && !td[2] && req.method === 'DELETE') return todoReply(removeTodo(db, who.profile, Number(td[1])));
     if (td && td[2] && req.method === 'PUT') return todoReply(setDone(db, who.profile, Number(td[1]), (await readJson(req)).done));
+
+    // Notes, the same way. Handwriting is bigger than other requests, so note bodies may be up to 256 KB.
+    if (route === 'GET /api/notes') return todoReply(listNotes(db, who.profile, Number(query.get('page'))));
+    if (route === 'GET /api/notes/pinned') return todoReply(pinnedFor(db, who.profile));
+    if (route === 'POST /api/notes') return todoReply(addNote(db, who.profile, await readJson(req, MAX_NOTE_BYTES)), 201);
+    const nt = path.match(/^\/api\/notes\/(\d{1,12})(\/pin)?$/);
+    if (nt && !nt[2] && req.method === 'PATCH') return todoReply(updateNote(db, who.profile, Number(nt[1]), await readJson(req, MAX_NOTE_BYTES)));
+    if (nt && !nt[2] && req.method === 'DELETE') return todoReply(removeNote(db, who.profile, Number(nt[1])));
+    if (nt && nt[2] && req.method === 'PUT') return todoReply(pinNote(db, who.profile, Number(nt[1]), (await readJson(req)).pinned));
 
     if (!who.admin) return send(res, 403, { error: 'admin_required' });
     const by = who.admin.name;

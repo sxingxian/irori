@@ -245,3 +245,30 @@ main{padding:28px clamp(18px,3vw,44px) 140px;max-width:1360px;width:100%}
 .txt .late{color:var(--alert)}
 @media(max-width:1100px){.todo{grid-template-columns:minmax(0,1fr)}}
 .chip[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+/* notes */
+.notes{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:18px;align-items:start}
+.tools{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.pen{flex-wrap:wrap}.pen .pill[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.dotb{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:var(--step)}
+.dotb i{width:18px;height:18px;border-radius:50%}
+.dotb[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--ink)}
+.c-ink{background:var(--ink);color:var(--ink)}.c-lamp{background:var(--lamp);color:var(--lamp)}.c-alert{background:var(--alert);color:var(--alert)}
+.board{position:relative;aspect-ratio:4/3;margin-top:14px;border-radius:20px;background:var(--step);overflow:hidden}
+.board canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+.board textarea{position:absolute;inset:0;height:100%;padding:18px;resize:none;font-size:20px;line-height:1.5;background:transparent}
+.notes.typing .pen{display:none}
+.thumbs{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+.thumb{display:block;width:100%;aspect-ratio:4/3;border-radius:14px;background:var(--step);overflow:hidden;position:relative;text-align:left}
+.thumb[aria-current=true]{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--ink)}
+.thumb canvas{width:100%;height:100%;display:block}
+.tnote{display:block;padding:10px 12px;font-size:13px;line-height:1.4;white-space:pre-wrap;overflow:hidden;height:100%;overflow-wrap:anywhere}
+.ntf{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:6px;font-size:12px;color:var(--mute)}
+.ntf b{display:block;color:var(--ink);font-weight:500}
+.ntf .pill{min-height:32px;padding:0 10px;font-size:13px}
+.ntf .pill[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.pinned{display:grid;grid-template-columns:160px minmax(0,1fr);gap:16px;align-items:center}
+.pinbox{aspect-ratio:4/3;border-radius:14px;background:var(--step);overflow:hidden}
+.pinbox canvas{width:100%;height:100%;display:block}
+.pinned .pill{margin-top:10px}
+.swatch{position:absolute;width:0;height:0;overflow:hidden}
+@media(max-width:1100px){.notes{grid-template-columns:minmax(0,1fr)}.thumbs{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}}
