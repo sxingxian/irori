@@ -9,6 +9,7 @@ import { pruneAudit } from './audit.js';
 import { createVault, loadHomeKey } from './vault.js';
 import { createLinks, SYNC_MS } from './links.js';
 import { createListLinks } from './listlinks.js';
+import { createNoteLinks } from './notelinks.js';
 
 const dataDir = process.env.IRORI_DATA ?? './data';
 const port = Number(process.env.IRORI_PORT ?? 8080);
@@ -32,10 +33,11 @@ weather.start();
 // Linked calendars and lists refresh every 5 minutes, one at a time; the first pass waits for the hub to settle.
 const links = createLinks(db, vault);
 const listLinks = createListLinks(db, vault);
-const syncAll = async () => { await links.syncAll(); await listLinks.syncAll(); };
+const noteLinks = createNoteLinks(db, vault);
+const syncAll = async () => { await links.syncAll(); await listLinks.syncAll(); await noteLinks.syncAll(); };
 setTimeout(syncAll, 10_000).unref();
 setInterval(syncAll, SYNC_MS).unref();
-const server = createHub({ db, weather, vault, links, listLinks, publicDir: fileURLToPath(new URL('../public', import.meta.url)), allowedHosts });
+const server = createHub({ db, weather, vault, links, listLinks, noteLinks, publicDir: fileURLToPath(new URL('../public', import.meta.url)), allowedHosts });
 server.listen(port, bind, () => console.log(`irori hub on http://${bind}:${port}`));
 
 for (const signal of ['SIGINT', 'SIGTERM']) {

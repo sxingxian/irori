@@ -10,6 +10,12 @@ const MSG = {
   too_many: 'That’s the most notes this can hold. Remove some first.',
   read_only: 'You can read this note, but not change it.',
   not_found: 'That note is gone. It may have been removed on another screen.',
+  linked: 'This note comes from OneNote. Remove it there.',
+  too_long_to_edit: 'This page is too long to edit here without losing the rest. Change it in OneNote.',
+  no_write_access: 'OneNote refused the change. Unlink the section and link it again in Settings.',
+  signin_expired: 'The OneNote sign-in expired. Link the section again in Settings, Integrations.',
+  microsoft_unreachable: 'OneNote didn’t answer, so nothing changed. Try again in a minute.',
+  vault_locked: 'Saved keys are locked on the hub. An admin can fix it in Settings, Security.',
 };
 const WIDTH = { 1: 2.5, 2: 6 }; // at 800 px wide
 const ERASER = 22;
@@ -91,11 +97,11 @@ function drawState() {
   const child = profile.role === 'child';
   $('#noteMine').hidden = !!open || profile.kind !== 'member' || child;
   $('#noteMine').setAttribute('aria-pressed', mine);
-  $('#noteRemove').hidden = !open?.canWrite;
+  $('#noteRemove').hidden = !open?.canRemove;
   $('#saveNote').hidden = !canWrite();
   $('#noteTx').readOnly = !canWrite();
   $('#noteState').textContent = !open ? (mine || child ? 'A new note only you will see.' : 'A new note for everyone at home, except guests.')
-    : !open.canWrite ? 'You can read this note, but not change it.' : open.mine ? 'Only you see this note.' : 'Everyone at home sees this note, except guests.';
+    : open.linked ? (open.canWrite ? 'From OneNote. Saving replaces the page there with this text, so pictures and formatting in it are lost. Remove it in OneNote.' : 'From OneNote. It’s too long to edit here without losing the rest, so change it in OneNote.') : !open.canWrite ? 'You can read this note, but not change it.' : open.mine ? 'Only you see this note.' : 'Everyone at home sees this note, except guests.';
 }
 function startNew() {
   open = null;
@@ -139,7 +145,7 @@ function drawThumbs() {
   $('#thumbs').innerHTML = saved.notes.map((n) => `<div class="nt"><button class="thumb" type="button" data-note="${n.id}" aria-current="${open?.id === n.id}" aria-label="${n.kind === 'text' ? 'Typed' : 'Handwritten'} note by ${esc(n.by)}">`
     + (n.kind === 'text' ? `<span class="tnote">${esc(n.text)}</span>` : '<canvas aria-hidden="true"></canvas>') + '</button>'
     + `<div class="ntf"><span><b>${esc(n.by)}</b>${esc(when(n.updatedAt))}${n.mine ? ' · only you' : ''}</span>`
-    + (n.canWrite ? `<button class="pill" type="button" data-pin="${n.id}" aria-pressed="${n.pinned}" aria-label="${n.pinned ? 'Unpin from Now' : 'Pin to Now'}">${n.pinned ? 'Pinned' : 'Pin'}</button>` : n.pinned ? '<span>Pinned</span>' : '')
+    + (n.canPin ? `<button class="pill" type="button" data-pin="${n.id}" aria-pressed="${n.pinned}" aria-label="${n.pinned ? 'Unpin from Now' : 'Pin to Now'}">${n.pinned ? 'Pinned' : 'Pin'}</button>` : n.pinned ? '<span>Pinned</span>' : '')
     + '</div></div>').join('') || '<p class="empty">No notes yet.</p>';
   saved.notes.forEach((n) => { if (n.kind === 'ink') paint($(`#thumbs [data-note="${n.id}"] canvas`), n.strokes); });
   $('#notesPager').hidden = saved.total <= saved.size;

@@ -214,7 +214,7 @@ main{padding:28px clamp(18px,3vw,44px) 140px;max-width:1360px;width:100%}
 @media(max-width:560px){.evform{grid-template-columns:minmax(0,1fr)}}
 /* linked calendars */
 .lrows{display:grid;gap:4px;margin-top:14px}.lrows .r{margin-top:0}
-#adminLinks .tabs,#adminLists .tabs{margin-top:14px}
+#adminLinks .tabs,#adminLists .tabs,#adminNotes .tabs{margin-top:14px}
 .r .txt small.bad{color:var(--alert)}
 .how{margin-top:16px;font-size:14px;color:var(--mute)}.how summary{cursor:pointer;color:var(--ink);font-weight:500;min-height:32px}.how p{margin-top:8px;max-width:60ch}.how b{color:var(--ink);font-weight:500}
 #setSelf{max-width:720px}#setSelf .mhead{justify-content:space-between}

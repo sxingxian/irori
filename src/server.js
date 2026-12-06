@@ -9,9 +9,10 @@ import { audit, auditPage } from './audit.js';
 import { getSetting, setSetting } from './db.js';
 import { listEvents, prepareAdd, prepareRemove, prepareUpdate, saveAdd, saveRemove, saveUpdate, setShared } from './calendar.js';
 import { createLinks, HOME_TZ } from './links.js';
-import { addNote, listNotes, MAX_NOTE_BYTES, pinNote, pinnedFor, removeNote, updateNote } from './notes.js';
+import { addNote, listNotes, MAX_NOTE_BYTES, pinNote, pinnedFor, prepareUpdateNote, removeNote, saveUpdateNote } from './notes.js';
 import { addList, dueToday, listsFor, listTodos, prepareAddTodo, prepareDone, prepareRemoveTodo, prepareUpdateTodo, removeList, renameList, saveAddTodo, saveDone, saveRemoveTodo, saveUpdateTodo } from './todos.js';
 import { createListLinks } from './listlinks.js';
+import { createNoteLinks } from './notelinks.js';
 import { createPasskeys, listPasskeys, relyingParty, removePasskey } from './passkeys.js';
 import { addMember, clearPin, getMember, listMembers, membersWithPin, removeMember, setPin, updateMember, HAS_PIN } from './members.js';
 
@@ -109,10 +110,10 @@ export function homeNameProblem(name) {
 }
 
 const ROLE_WORD = { admin: 'an Admin', adult: 'an Adult', child: 'a Child' };
-const PROVIDER_NAME = { google: 'Google', microsoft: 'Microsoft', microsoft_todo: 'Microsoft To Do' };
+const PROVIDER_NAME = { google: 'Google', microsoft: 'Microsoft', microsoft_todo: 'Microsoft To Do', microsoft_notes: 'OneNote' };
 const actorOf = (w) => w.admin?.name ?? (w.profile.kind === 'member' ? w.profile.name : w.profile.kind === 'guest' ? 'Guest' : 'Household');
 
-export function createHub({ db, weather, vault, links = createLinks(db, vault), listLinks = createListLinks(db, vault), publicDir, allowedHosts = [] }) {
+export function createHub({ db, weather, vault, links = createLinks(db, vault), listLinks = createListLinks(db, vault), noteLinks = createNoteLinks(db, vault), publicDir, allowedHosts = [] }) {
   publicDir = resolve(publicDir);
   const passkeys = createPasskeys(db);
   const homeName = () => getSetting(db, 'home_name') ?? 'irori';
@@ -294,12 +295,13 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       return send(res, 200, { self: false });
     }
 
-    // Linked calendars and lists: the household's are an admin's to manage; a member's are theirs, or an admin's.
-    const linkBase = ['/api/links', '/api/listlinks'].find((b) => path === b || path.startsWith(`${b}/`));
+    // Linked calendars, lists and notes: the household's are an admin's to manage; a member's are theirs, or an admin's.
+    // Only calendars have ICS links and "Add events here"; lists are always two-way and notes read-only.
+    const LINKED = { '/api/links': [links, 'calendar', ''], '/api/listlinks': [listLinks, 'list', '_todo'], '/api/notelinks': [noteLinks, 'section', '_notes'] };
+    const linkBase = Object.keys(LINKED).find((b) => path === b || path.startsWith(`${b}/`));
     if (linkBase) {
-      const forLists = linkBase === '/api/listlinks';
-      const L = forLists ? listLinks : links;
-      const thing = forLists ? 'list' : 'calendar';
+      const [L, thing, suffix] = LINKED[linkBase];
+      const notCalendars = linkBase !== '/api/links';
       const raw = req.method === 'GET' ? query.get('owner') : null;
       const body = req.method === 'GET' ? {} : await readJson(req);
       const ownerIn = raw ?? body.owner;
@@ -314,28 +316,28 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       if (rest === '' && req.method === 'GET') return send(res, 200, { links: L.list(owner), ready: Object.fromEntries(Object.entries(L.providers).map(([k, p]) => [k, p.appStatus().saved])) });
       // Signing in at Google or Microsoft with a code: start, ask how it's going, then keep what was picked.
       const signIn = rest.match(/^\/([a-z]{1,20})\/(start|poll|finish|allow)$/);
-      if (signIn && req.method === 'POST' && Object.hasOwn(L.providers, signIn[1]) && !(forLists && signIn[2] === 'allow')) {
+      if (signIn && req.method === 'POST' && Object.hasOwn(L.providers, signIn[1]) && !(notCalendars && signIn[2] === 'allow')) {
         const [, name, step] = signIn;
         const p = L.providers[name];
         let r;
         try {
-          r = step === 'start' ? await p.start(owner, { write: body.write === true && !forLists })
+          r = step === 'start' ? await p.start(owner, { write: body.write === true && !notCalendars })
             : step === 'poll' ? await p.poll(String(body.flowId ?? ''), owner)
             : step === 'allow' ? await links.allowWrite({ provider: name, owner, flowId: body.flowId, calendarId: body.calendarId })
             : await L.addAccount({ provider: name, owner, flowId: body.flowId, remoteIds: body.remoteIds });
         } catch (err) { r = { error: err.code && /^[a-z_]+$/.test(err.code) ? err.code : `${name}_unreachable` }; }
-        const service = forLists ? PROVIDER_NAME[`${name}_todo`] : PROVIDER_NAME[name];
+        const service = PROVIDER_NAME[`${name}${suffix}`];
         if (step === 'allow' && !r.error) audit(db, by, `Let the hub add events to ${r.link.name} (${service}, ${r.account}) for ${ownerName}`);
         if (step === 'finish' && !r.error) audit(db, by, `Signed in the ${service} account ${r.account} for ${ownerName}, ${r.added} ${thing}${r.added === 1 ? '' : 's'}`);
         return linkReply(r, step === 'finish' ? 201 : 200);
       }
-      if (rest === '' && req.method === 'POST' && !forLists) {
+      if (rest === '' && req.method === 'POST' && !notCalendars) {
         const r = await links.add({ owner, name: body.name, url: body.url });
         if (!r.error) audit(db, by, `Linked the calendar ${r.link.name} for ${ownerName}`);
         return linkReply(r, 201);
       }
       const one = rest.match(/^\/(\d{1,9})(\/sync|\/write)?$/);
-      if (one?.[2] === '/write' && req.method === 'POST' && !forLists) {
+      if (one?.[2] === '/write' && req.method === 'POST' && !notCalendars) {
         const on = body.on === true;
         const r = links.setWritable(owner, Number(one[1]), on);
         if (!r.error) audit(db, by, on ? `Picked ${r.link.name} for new events for ${ownerName}` : `Stopped adding events to ${r.link.name} for ${ownerName}`);
@@ -387,7 +389,7 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
     }
 
     // To-do lists follow whoever uses the screen, like the calendar. The hub decides what they see and change.
-    const TODO_STATUS = { not_found: 404, read_only: 403, linked: 403, no_write_access: 403, name_taken: 409, vault_locked: 503, microsoft_unreachable: 502 };
+    const TODO_STATUS = { not_found: 404, read_only: 403, linked: 403, too_long_to_edit: 409, no_write_access: 403, name_taken: 409, vault_locked: 503, microsoft_unreachable: 502 };
     const todoReply = (result, ok = 200) => (result.error ? send(res, TODO_STATUS[result.error] ?? 422, { error: result.error }) : send(res, ok, result));
     if (route === 'GET /api/lists') return todoReply({ lists: listsFor(db, who.profile) });
     if (route === 'POST /api/lists') return todoReply(addList(db, who.profile, await readJson(req)), 201);
@@ -421,7 +423,13 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
     if (route === 'GET /api/notes/pinned') return todoReply(pinnedFor(db, who.profile));
     if (route === 'POST /api/notes') return todoReply(addNote(db, who.profile, await readJson(req, MAX_NOTE_BYTES)), 201);
     const nt = path.match(/^\/api\/notes\/(\d{1,12})(\/pin)?$/);
-    if (nt && !nt[2] && req.method === 'PATCH') return todoReply(updateNote(db, who.profile, Number(nt[1]), await readJson(req, MAX_NOTE_BYTES)));
+    if (nt && !nt[2] && req.method === 'PATCH') {
+      // A linked note is made again at its service first; if that fails, nothing changes here.
+      const ready = prepareUpdateNote(db, who.profile, Number(nt[1]), await readJson(req, MAX_NOTE_BYTES));
+      if (ready.error) return todoReply(ready);
+      const at = ready.note.source_id ? await noteLinks.writeNote(ready.note.source_id, ready.note.remote_id, ready.body) : { remoteId: ready.note.remote_id };
+      return todoReply(at.error ? at : saveUpdateNote(db, who.profile, ready, at.remoteId));
+    }
     if (nt && !nt[2] && req.method === 'DELETE') return todoReply(removeNote(db, who.profile, Number(nt[1])));
     if (nt && nt[2] && req.method === 'PUT') return todoReply(pinNote(db, who.profile, Number(nt[1]), (await readJson(req)).pinned));
 

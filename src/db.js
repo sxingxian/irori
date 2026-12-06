@@ -146,6 +146,23 @@ const MIGRATIONS = [
    ALTER TABLE lists ADD COLUMN synced_at INTEGER;
    ALTER TABLE lists ADD COLUMN sync_error TEXT;
    ALTER TABLE todos ADD COLUMN remote_id TEXT;`,
+  // Notes linked from outside (OneNote first), two-way: each picked section's pages become typed notes.
+  // remote_at is when the page last changed there, so unchanged pages aren't fetched again; cut marks a
+  // page too long to keep whole, which isn't written back so the rest of it isn't lost.
+  `CREATE TABLE note_sources (
+     id INTEGER PRIMARY KEY,
+     owner_id INTEGER REFERENCES members(id) ON DELETE CASCADE,
+     name TEXT NOT NULL,
+     account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+     remote_id TEXT NOT NULL,
+     created_at INTEGER NOT NULL,
+     synced_at INTEGER,
+     sync_error TEXT
+   ) STRICT;
+   ALTER TABLE notes ADD COLUMN source_id INTEGER REFERENCES note_sources(id) ON DELETE CASCADE;
+   ALTER TABLE notes ADD COLUMN remote_id TEXT;
+   ALTER TABLE notes ADD COLUMN remote_at INTEGER;
+   ALTER TABLE notes ADD COLUMN cut INTEGER NOT NULL DEFAULT 0 CHECK (cut IN (0, 1));`,
 ];
 
 export function openDb(file) {

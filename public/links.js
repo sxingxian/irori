@@ -27,6 +27,8 @@ const MSG = {
   wrong_account: 'That was a different account. Sign in with the account it belongs to.',
   pick_a_list: 'Pick at least one list.',
   too_many_lists: 'Up to 12 lists each, counting lists made on the hub.',
+  pick_a_section: 'Pick at least one section.',
+  too_many_sections: 'Up to 5 OneNote sections each.',
 };
 const ERR = { signin_expired: 'Sign-in expired. Remove it and sign in again', bad_app_key: 'The home’s app key was refused', no_app_key: 'The home’s app key is gone', google_unreachable: 'Couldn’t reach Google on the last try', microsoft_unreachable: 'Couldn’t reach Microsoft on the last try', link_unreachable: 'Couldn’t reach it on the last try', link_too_large: 'Too large to read', not_a_calendar: 'Not an ICS calendar any more', link_refused: 'Link refused', vault_locked: 'Saved keys are locked' };
 // The sign-in page each service uses. Fixed here, not taken from the hub's reply.
@@ -57,6 +59,16 @@ const KINDS = {
     pick: 'Pick the lists this home should show.', pickH: 'Lists to show', pickError: 'pick_a_list',
     linked: (r) => `Linked ${r.added} list${r.added === 1 ? '' : 's'} from ${r.account}. They refresh every 5 minutes.`,
     removed: (l) => `Unlinked “${l.name}”. It’s still in Microsoft To Do.`,
+  },
+  notes: {
+    api: '/api/notelinks', providers: ['microsoft'], ics: false,
+    service: () => 'OneNote', signIn: () => 'Link OneNote',
+    count: (n) => `${n} page${n === 1 ? '' : 's'}`, empty: 'No linked notes. Notes on the hub work without any.',
+    note: (who, name) => (who === 'home' ? 'Everyone at home sees these, except guests. The newest 50 pages of each section show as notes, and edits go back to OneNote.' : `${name ? `${esc(name)}’s own` : 'Your own'} OneNote sections, seen only when ${name ? esc(name) : 'you'} use${name ? 's' : ''} the screen. Edits go back to OneNote.`),
+    write: null, // always two-way
+    pick: 'Pick the sections this home should show.', pickH: 'Sections to show', pickError: 'pick_a_section',
+    linked: (r) => `Linked ${r.added} section${r.added === 1 ? '' : 's'} from ${r.account}. They refresh every 5 minutes.`,
+    removed: (l) => `Unlinked “${l.name}”. It’s still in OneNote.`,
   },
 };
 const ICON = {
@@ -256,7 +268,7 @@ async function drawApp(k) {
   const r = await api('GET', `/api/apps/${k}`);
   if (r.status !== 200) return;
   const { el } = APPS[k], label = PROVIDERS[k].label;
-  $(`#${el}Txt`).innerHTML = r.saved ? `Saved<small>People can sign in with ${label}. Saved ${esc(day(r.updatedAt))}.</small>` : `Not set up<small>Lets people sign in with ${label} to link ${k === 'microsoft' ? 'calendars and To Do lists' : 'their calendars'}.</small>`;
+  $(`#${el}Txt`).innerHTML = r.saved ? `Saved<small>People can sign in with ${label}. Saved ${esc(day(r.updatedAt))}.</small>` : `Not set up<small>Lets people sign in with ${label} to link ${k === 'microsoft' ? 'calendars, To Do lists and OneNote' : 'their calendars'}.</small>`;
   $(`#${el}Set`).textContent = r.saved ? 'Replace' : 'Set up';
   $(`#${el}Del`).hidden = !r.saved;
 }
