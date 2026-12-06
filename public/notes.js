@@ -10,7 +10,12 @@ const MSG = {
   too_many: 'That’s the most notes this can hold. Remove some first.',
   read_only: 'You can read this note, but not change it.',
   not_found: 'That note is gone. It may have been removed on another screen.',
-  linked: 'This note comes from OneNote. Change it there.',
+  linked: 'This note comes from OneNote. Remove it there.',
+  too_long_to_edit: 'This page is too long to edit here without losing the rest. Change it in OneNote.',
+  no_write_access: 'OneNote refused the change. Unlink the section and link it again in Settings.',
+  signin_expired: 'The OneNote sign-in expired. Link the section again in Settings, Integrations.',
+  microsoft_unreachable: 'OneNote didn’t answer, so nothing changed. Try again in a minute.',
+  vault_locked: 'Saved keys are locked on the hub. An admin can fix it in Settings, Security.',
 };
 const WIDTH = { 1: 2.5, 2: 6 }; // at 800 px wide
 const ERASER = 22;
@@ -92,11 +97,11 @@ function drawState() {
   const child = profile.role === 'child';
   $('#noteMine').hidden = !!open || profile.kind !== 'member' || child;
   $('#noteMine').setAttribute('aria-pressed', mine);
-  $('#noteRemove').hidden = !open?.canWrite;
+  $('#noteRemove').hidden = !open?.canRemove;
   $('#saveNote').hidden = !canWrite();
   $('#noteTx').readOnly = !canWrite();
   $('#noteState').textContent = !open ? (mine || child ? 'A new note only you will see.' : 'A new note for everyone at home, except guests.')
-    : open.linked ? 'From OneNote. Change it there, and it refreshes here every 5 minutes.' : !open.canWrite ? 'You can read this note, but not change it.' : open.mine ? 'Only you see this note.' : 'Everyone at home sees this note, except guests.';
+    : open.linked ? (open.canWrite ? 'From OneNote. Saving replaces the page there with this text, so pictures and formatting in it are lost. Remove it in OneNote.' : 'From OneNote. It’s too long to edit here without losing the rest, so change it in OneNote.') : !open.canWrite ? 'You can read this note, but not change it.' : open.mine ? 'Only you see this note.' : 'Everyone at home sees this note, except guests.';
 }
 function startNew() {
   open = null;

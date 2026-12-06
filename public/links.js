@@ -64,8 +64,8 @@ const KINDS = {
     api: '/api/notelinks', providers: ['microsoft'], ics: false,
     service: () => 'OneNote', signIn: () => 'Link OneNote',
     count: (n) => `${n} page${n === 1 ? '' : 's'}`, empty: 'No linked notes. Notes on the hub work without any.',
-    note: (who, name) => (who === 'home' ? 'Everyone at home sees these, except guests. The newest 50 pages of each section show as notes, read-only.' : `${name ? `${esc(name)}’s own` : 'Your own'} OneNote sections, seen only when ${name ? esc(name) : 'you'} use${name ? 's' : ''} the screen. Read-only.`),
-    write: null, // read-only: changed in OneNote
+    note: (who, name) => (who === 'home' ? 'Everyone at home sees these, except guests. The newest 50 pages of each section show as notes, and edits go back to OneNote.' : `${name ? `${esc(name)}’s own` : 'Your own'} OneNote sections, seen only when ${name ? esc(name) : 'you'} use${name ? 's' : ''} the screen. Edits go back to OneNote.`),
+    write: null, // always two-way
     pick: 'Pick the sections this home should show.', pickH: 'Sections to show', pickError: 'pick_a_section',
     linked: (r) => `Linked ${r.added} section${r.added === 1 ? '' : 's'} from ${r.account}. They refresh every 5 minutes.`,
     removed: (l) => `Unlinked “${l.name}”. It’s still in OneNote.`,

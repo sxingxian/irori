@@ -126,13 +126,14 @@ export function todoDay(due, homeTz) {
   return homeClock(Date.parse(`${m[1]}T${m[2]}Z`), homeTz).day;
 }
 
-// OneNote, with the same app key, read-only: its own sign-in asks only to read notebooks. Each picked
-// section's newest pages become typed notes. "Calendars" in the shared sign-in are sections here.
+// OneNote, with the same app key, two-way: its own sign-in asks only for notebooks. Each picked section's
+// newest pages become typed notes. "Calendars" in the shared sign-in are sections here.
 const MAX_PAGES = 50; // per section, newest first
+const NOTES = 'openid email offline_access https://graph.microsoft.com/Notes.ReadWrite';
 export const microsoftNotesProvider = {
   ...microsoftProvider,
-  scopes: 'openid email offline_access https://graph.microsoft.com/Notes.Read',
-  writeScopes: 'openid email offline_access https://graph.microsoft.com/Notes.Read',
+  scopes: NOTES,
+  writeScopes: NOTES,
   async calendars(get) {
     const list = await get(`${GRAPH}/me/onenote/sections?$select=id,displayName&$expand=parentNotebook($select=displayName)&$top=100`);
     return (list.value ?? []).map((s) => ({ remoteId: String(s.id), name: [s.parentNotebook?.displayName, s.displayName].filter(Boolean).join(' · ').slice(0, 40) || 'Section', primary: false }));
@@ -151,8 +152,24 @@ export const microsoftNotesProvider = {
     }
     return out;
   },
-  async write() { throw Object.assign(new Error('read_only'), { code: 'read_only' }); },
+  // OneNote can't replace a page's body in place, so an edit makes the page again from the note's text
+  // (first line the title) and then deletes the old one: if making it fails, nothing is lost.
+  async write({ call }, action, remoteId, pageId, v) {
+    if (action !== 'update') throw Object.assign(new Error('read_only'), { code: 'read_only' });
+    const r = await call('POST', `${GRAPH}/me/onenote/sections/${encodeURIComponent(remoteId)}/pages`, pageHtml(v.text));
+    if (!r.id) throw Object.assign(new Error('microsoft_unreachable'), { code: 'microsoft_unreachable' });
+    await call('DELETE', `${GRAPH}/me/onenote/pages/${encodeURIComponent(pageId)}`);
+    return String(r.id);
+  },
 };
+
+// A note's text as a page: the first line is the title, every other line a paragraph. All of it escaped.
+const escHtml = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+export function pageHtml(text) {
+  const [title, ...rest] = String(text).split('\n');
+  const body = rest.join('\n').replace(/^\n+/, '').split('\n').map((l) => (l ? `<p>${escHtml(l)}</p>` : '<br/>')).join('');
+  return `<!DOCTYPE html><html><head><title>${escHtml(title.trim())}</title></head><body>${body}</body></html>`;
+}
 export const createMicrosoftNotes = (vault, opts) => createDeviceSignIn(vault, microsoftNotesProvider, opts);
 
 // A page's HTML to plain text: blocks become lines, list items get a dot, every tag is dropped and

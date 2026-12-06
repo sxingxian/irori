@@ -24,9 +24,11 @@ export function createDeviceSignIn(vault, p, { fetch = globalThis.fetch, now = (
     return headers.accept === 'text/html' ? (await res.text()).slice(0, MAX_TEXT_BYTES) : res.json();
   }
   // Writing goes to the same host only. A 403 means the account never gave edit permission.
+  // A string body is HTML (a OneNote page); anything else goes as JSON.
   async function send(method, url, access, body) {
     if (new URL(url).origin !== p.apiOrigin) throw fail(`${p.name}_unreachable`);
-    const res = await fetch(url, { method, headers: { authorization: `Bearer ${access}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(10_000) });
+    const html = typeof body === 'string';
+    const res = await fetch(url, { method, headers: { authorization: `Bearer ${access}`, ...(body ? { 'content-type': html ? 'text/html' : 'application/json' } : {}) }, body: body ? (html ? body : JSON.stringify(body)) : undefined, signal: AbortSignal.timeout(10_000) });
     if (res.status === 401) throw fail('signin_expired');
     if (res.status === 403) throw fail('no_write_access');
     if (method === 'DELETE' && (res.status === 404 || res.status === 410)) return {}; // already gone there

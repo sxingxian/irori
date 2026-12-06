@@ -9,7 +9,7 @@ import { audit, auditPage } from './audit.js';
 import { getSetting, setSetting } from './db.js';
 import { listEvents, prepareAdd, prepareRemove, prepareUpdate, saveAdd, saveRemove, saveUpdate, setShared } from './calendar.js';
 import { createLinks, HOME_TZ } from './links.js';
-import { addNote, listNotes, MAX_NOTE_BYTES, pinNote, pinnedFor, removeNote, updateNote } from './notes.js';
+import { addNote, listNotes, MAX_NOTE_BYTES, pinNote, pinnedFor, prepareUpdateNote, removeNote, saveUpdateNote } from './notes.js';
 import { addList, dueToday, listsFor, listTodos, prepareAddTodo, prepareDone, prepareRemoveTodo, prepareUpdateTodo, removeList, renameList, saveAddTodo, saveDone, saveRemoveTodo, saveUpdateTodo } from './todos.js';
 import { createListLinks } from './listlinks.js';
 import { createNoteLinks } from './notelinks.js';
@@ -389,7 +389,7 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
     }
 
     // To-do lists follow whoever uses the screen, like the calendar. The hub decides what they see and change.
-    const TODO_STATUS = { not_found: 404, read_only: 403, linked: 403, no_write_access: 403, name_taken: 409, vault_locked: 503, microsoft_unreachable: 502 };
+    const TODO_STATUS = { not_found: 404, read_only: 403, linked: 403, too_long_to_edit: 409, no_write_access: 403, name_taken: 409, vault_locked: 503, microsoft_unreachable: 502 };
     const todoReply = (result, ok = 200) => (result.error ? send(res, TODO_STATUS[result.error] ?? 422, { error: result.error }) : send(res, ok, result));
     if (route === 'GET /api/lists') return todoReply({ lists: listsFor(db, who.profile) });
     if (route === 'POST /api/lists') return todoReply(addList(db, who.profile, await readJson(req)), 201);
@@ -423,7 +423,13 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
     if (route === 'GET /api/notes/pinned') return todoReply(pinnedFor(db, who.profile));
     if (route === 'POST /api/notes') return todoReply(addNote(db, who.profile, await readJson(req, MAX_NOTE_BYTES)), 201);
     const nt = path.match(/^\/api\/notes\/(\d{1,12})(\/pin)?$/);
-    if (nt && !nt[2] && req.method === 'PATCH') return todoReply(updateNote(db, who.profile, Number(nt[1]), await readJson(req, MAX_NOTE_BYTES)));
+    if (nt && !nt[2] && req.method === 'PATCH') {
+      // A linked note is made again at its service first; if that fails, nothing changes here.
+      const ready = prepareUpdateNote(db, who.profile, Number(nt[1]), await readJson(req, MAX_NOTE_BYTES));
+      if (ready.error) return todoReply(ready);
+      const at = ready.note.source_id ? await noteLinks.writeNote(ready.note.source_id, ready.note.remote_id, ready.body) : { remoteId: ready.note.remote_id };
+      return todoReply(at.error ? at : saveUpdateNote(db, who.profile, ready, at.remoteId));
+    }
     if (nt && !nt[2] && req.method === 'DELETE') return todoReply(removeNote(db, who.profile, Number(nt[1])));
     if (nt && nt[2] && req.method === 'PUT') return todoReply(pinNote(db, who.profile, Number(nt[1]), (await readJson(req)).pinned));
 

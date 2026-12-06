@@ -42,14 +42,14 @@ export function cleanStrokes(v) {
   return out.some((s) => !s.e) ? out : null; // an eraser alone writes nothing
 }
 
-// A linked note (from OneNote) can be pinned here but is changed only there.
+// A linked note (from OneNote) can be edited here, unless it was too long to keep whole; it's removed only there.
 function view(db, n, profile) {
   const by = n.created_by ? db.prepare('SELECT name FROM members WHERE id = ?').get(n.created_by)?.name : null;
   const linked = n.source_id !== null;
   return {
     id: n.id, kind: n.kind, mine: n.owner_id !== null, pinned: !!n.pinned, by: linked ? 'OneNote' : by ?? 'Household', updatedAt: n.updated_at,
     ...(n.kind === 'text' ? { text: n.body } : { strokes: JSON.parse(n.body) }),
-    linked, canWrite: !linked && !childBlocked(profile, n.owner_id), canPin: !childBlocked(profile, n.owner_id),
+    linked, canWrite: !n.cut && !childBlocked(profile, n.owner_id), canRemove: !linked && !childBlocked(profile, n.owner_id), canPin: !childBlocked(profile, n.owner_id),
   };
 }
 
@@ -64,7 +64,7 @@ function pinnable(db, profile, id) {
   if (childBlocked(profile, n.owner_id)) return { error: 'read_only' };
   return { note: n };
 }
-function writable(db, profile, id) {
+function removable(db, profile, id) {
   const found = pinnable(db, profile, id);
   return found.note?.source_id != null ? { error: 'linked' } : found;
 }
@@ -99,18 +99,26 @@ export function addNote(db, profile, input, now = Date.now()) {
   return { note: view(db, db.prepare('SELECT * FROM notes WHERE id = ?').get(id), profile) };
 }
 
-// A note keeps its kind; typed stays typed and handwritten stays handwritten.
-export function updateNote(db, profile, id, input, now = Date.now()) {
-  const found = writable(db, profile, id);
+// A note keeps its kind; typed stays typed and handwritten stays handwritten. Checked first and kept after,
+// so a linked note can be changed at its service in between.
+export function prepareUpdateNote(db, profile, id, input) {
+  const found = pinnable(db, profile, id);
   if (found.error) return found;
+  if (found.note.cut) return { error: 'too_long_to_edit' };
   const b = bodyOf(found.note.kind, input);
-  if (b.error) return b;
-  db.prepare('UPDATE notes SET body = ?, updated_at = ? WHERE id = ?').run(b.body, now, id);
-  return { note: view(db, db.prepare('SELECT * FROM notes WHERE id = ?').get(id), profile) };
+  return b.error ? b : { note: found.note, body: b.body };
+}
+export function saveUpdateNote(db, profile, ready, remoteId = ready.note.remote_id, now = Date.now()) {
+  db.prepare('UPDATE notes SET body = ?, remote_id = ?, remote_at = CASE WHEN ? IS remote_id THEN remote_at END, updated_at = ? WHERE id = ?').run(ready.body, remoteId, remoteId, now, ready.note.id);
+  return { note: view(db, db.prepare('SELECT * FROM notes WHERE id = ?').get(ready.note.id), profile) };
+}
+export function updateNote(db, profile, id, input, now = Date.now()) {
+  const r = prepareUpdateNote(db, profile, id, input);
+  return r.error ? r : saveUpdateNote(db, profile, r, undefined, now);
 }
 
 export function removeNote(db, profile, id) {
-  const found = writable(db, profile, id);
+  const found = removable(db, profile, id);
   if (found.error) return found;
   db.prepare('DELETE FROM notes WHERE id = ?').run(id);
   return { note: { id, kind: found.note.kind } };

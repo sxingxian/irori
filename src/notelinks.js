@@ -1,5 +1,6 @@
-// Notes linked from outside (OneNote first), read-only. Each picked section's newest pages become typed
-// notes on the hub, refreshed every 5 minutes. They can be pinned to Now; they're changed in OneNote.
+// Notes linked from outside (OneNote first), two-way. Each picked section's newest pages become typed notes
+// on the hub, refreshed every 5 minutes. Editing one on the hub makes the page again in OneNote first.
+// Removing stays in OneNote, so a page is never deleted from a screen by mistake.
 import { createMicrosoftNotes } from './microsoft.js';
 import { HOME_TZ } from './links.js';
 import { clean, createLinked } from './linked.js';
@@ -20,15 +21,16 @@ const NOTES = {
   store(db, id, pages) {
     const owner = db.prepare('SELECT owner_id FROM note_sources WHERE id = ?').get(id).owner_id;
     const have = new Map(db.prepare('SELECT id, remote_id FROM notes WHERE source_id = ?').all(id).map((r) => [r.remote_id, r.id]));
-    const update = db.prepare('UPDATE notes SET body = ?, remote_at = ?, updated_at = ? WHERE id = ?');
-    const add = db.prepare("INSERT INTO notes (owner_id, kind, body, created_at, updated_at, source_id, remote_id, remote_at) VALUES (?, 'text', ?, ?, ?, ?, ?, ?)");
+    const update = db.prepare('UPDATE notes SET body = ?, cut = ?, remote_at = ?, updated_at = ? WHERE id = ?');
+    const add = db.prepare("INSERT INTO notes (owner_id, kind, body, cut, created_at, updated_at, source_id, remote_id, remote_at) VALUES (?, 'text', ?, ?, ?, ?, ?, ?, ?)");
     for (const pg of pages) {
       const at = have.get(pg.remoteId);
       have.delete(pg.remoteId);
       if (pg.text === null) continue; // unchanged there
       const body = pg.text.slice(0, MAX_TEXT) || 'Empty page';
+      const cut = pg.text.length > MAX_TEXT ? 1 : 0;
       const when = pg.at || Date.now();
-      if (at) update.run(body, pg.at, when, at); else add.run(owner, body, when, when, id, pg.remoteId.slice(0, 1024), pg.at);
+      if (at) update.run(body, cut, pg.at, when, at); else add.run(owner, body, cut, when, when, id, pg.remoteId.slice(0, 1024), pg.at);
     }
     const gone = db.prepare('DELETE FROM notes WHERE id = ?');
     for (const rowId of have.values()) gone.run(rowId); // removed there, or no longer among the newest
@@ -36,5 +38,7 @@ const NOTES = {
 };
 
 export function createNoteLinks(db, vault, { tz = HOME_TZ, now = () => Date.now(), providers = { microsoft: createMicrosoftNotes(vault) } } = {}) {
-  return createLinked(db, vault, NOTES, { tz, now, providers });
+  const linked = createLinked(db, vault, NOTES, { tz, now, providers });
+  const writeNote = (sourceId, pageId, text) => linked.write(sourceId, 'update', pageId, { text });
+  return { ...linked, writeNote };
 }
