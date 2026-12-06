@@ -291,6 +291,24 @@ test('only an admin saves the Google and Microsoft app keys, and it never comes 
   assert.equal((await call('DELETE', '/api/apps/microsoft', {}, cookie)).saved, false);
 });
 
+test('the picked outside calendar is written there first; if that fails nothing is kept', async () => {
+  const cookie = adminCookie;
+  await call('POST', '/api/profile', { to: 'household' }, cookie);
+  await call('POST', '/api/admin', { pin: '4719' }, cookie);
+  const acc = Number(db.prepare("INSERT INTO accounts (owner_id, provider, label, created_at) VALUES (NULL, 'google', 'x@example.com', 0)").run().lastInsertRowid);
+  const id = Number(db.prepare("INSERT INTO calendars (owner_id, kind, name, account_id, remote_id) VALUES (NULL, 'google', 'Family', ?, 'g1')").run(acc).lastInsertRowid);
+  assert.equal((await call('POST', `/api/links/${id}/write`, { owner: 'home', on: true }, cookie)).status, 409, 'needs a sign-in with edit permission');
+  assert.equal((await call('POST', '/api/links/google/allow', { owner: 'home', flowId: 'nope', calendarId: id }, cookie)).status, 410);
+  db.prepare('UPDATE accounts SET can_write = 1 WHERE id = ?').run(acc);
+  assert.equal((await call('POST', `/api/links/${id}/write`, { owner: 'home', on: true }, cookie)).links.find((l) => l.id === id).writable, true);
+  assert.equal((await get('/api/calendar?from=2026-12-01&to=2026-12-31', cookie)).calendars.find((c) => c.id === id).canWrite, true);
+  const r = await call('POST', '/api/events', { calendarId: id, day: '2026-12-24', time: '18:00', name: 'Party', place: '' }, cookie);
+  assert.equal(r.error, 'signin_expired', 'no token, so Google was never reached');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM events WHERE calendar_id = ?').get(id).n, 0);
+  assert.ok((await get('/api/audit', cookie)).entries.some((e) => /Picked Family for new events for the household/.test(e.what)));
+  await call('DELETE', `/api/links/${id}`, { owner: 'home' }, cookie);
+});
+
 test('changing your own PIN needs the current one and signs out its other screens', async () => {
   const [admin] = (await get('/api/me', adminCookie)).members;
   const other = cookieOf(await json('POST', '/api/session', { pin: '4719' }));

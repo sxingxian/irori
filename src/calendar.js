@@ -41,16 +41,18 @@ export function calendarsFor(db, profile) {
   if (profile.kind === 'guest') return [];
   db.prepare("INSERT INTO calendars (owner_id) SELECT id FROM members m WHERE NOT EXISTS (SELECT 1 FROM calendars c WHERE c.owner_id = m.id AND c.kind = 'hub')").run();
   const me = profile.kind === 'member' ? profile : null;
-  return db.prepare(`SELECT c.id, c.owner_id, c.kind, c.name AS label, c.shared, c.synced_at, c.sync_error, m.name FROM calendars c LEFT JOIN members m ON m.id = c.owner_id
+  return db.prepare(`SELECT c.id, c.owner_id, c.kind, c.name AS label, c.shared, c.synced_at, c.sync_error, c.writable, m.name FROM calendars c LEFT JOIN members m ON m.id = c.owner_id
                      ORDER BY c.owner_id IS NOT NULL, m.created_at, m.id, c.kind <> 'hub', c.id`).all()
     .filter((c) => c.owner_id === null || (me && c.owner_id === me.id) || c.shared)
     .map((c) => {
       const household = c.id === HOUSEHOLD, mine = !!me && c.owner_id === me.id, linked = c.kind !== 'hub';
+      const householdRule = !me || me.role !== 'child' || CHILD_EDITS_HOUSEHOLD;
       return {
         id: c.id, name: household ? 'Household' : linked ? c.label : c.name, household, mine, shared: !!c.shared, linked,
         ...(linked ? { owner: c.owner_id === null ? 'Household' : c.name, syncedAt: c.synced_at, error: c.sync_error } : {}),
-        // Linked calendars are read-only; events come from their own service.
-        canWrite: linked ? false : household ? !me || me.role !== 'child' || CHILD_EDITS_HOUSEHOLD : mine,
+        // Linked calendars are read-only, except the one each owner picked for "Add events here".
+        ...(linked ? { writable: !!c.writable, service: c.kind } : {}),
+        canWrite: linked ? !!c.writable && (c.owner_id === null ? householdRule : mine) : household ? householdRule : mine,
       };
     });
 }
@@ -83,38 +85,63 @@ function writableCalendar(db, profile, calendarId) {
   return { cal };
 }
 
-export function addEvent(db, profile, body, now = Date.now()) {
+// Checks an add without saving it, so a linked calendar can be written at its service first.
+export function prepareAdd(db, profile, body) {
   const { error, value } = eventProblem(body);
   if (error) return { error };
   const target = writableCalendar(db, profile, body.calendarId);
   if (target.error) return target;
   if (db.prepare('SELECT COUNT(*) AS n FROM events WHERE calendar_id = ?').get(target.cal.id).n >= MAX_EVENTS) return { error: 'too_many' };
+  return { cal: target.cal, value };
+}
+export function saveAdd(db, profile, { cal, value }, remoteId = null, now = Date.now()) {
   const by = profile.kind === 'member' ? profile.id : null;
-  const { lastInsertRowid } = db.prepare('INSERT INTO events (calendar_id, day, time, name, place, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(target.cal.id, value.day, value.time, value.name, value.place, by, now, now);
+  const { lastInsertRowid } = db.prepare('INSERT INTO events (calendar_id, day, time, name, place, created_by, created_at, updated_at, remote_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(cal.id, value.day, value.time, value.name, value.place, by, now, now, remoteId);
   return { event: view(db.prepare('SELECT * FROM events WHERE id = ?').get(lastInsertRowid)) };
 }
+export function addEvent(db, profile, body, now = Date.now()) {
+  const ready = prepareAdd(db, profile, body);
+  return ready.error ? ready : saveAdd(db, profile, ready, null, now);
+}
 
-export function updateEvent(db, profile, id, body, now = Date.now()) {
+// An event stays in its own kind of calendar: one at a service can't move onto the hub, or the other way.
+export function prepareUpdate(db, profile, id, body) {
   const found = writableEvent(db, profile, id);
   if (found.error) return found;
   const { error, value } = eventProblem(body);
   if (error) return { error };
   const calendarId = body.calendarId ?? found.event.calendar_id;
+  const cal = calendarsFor(db, profile).find((c) => c.id === found.event.calendar_id);
   if (calendarId !== found.event.calendar_id) {
     const target = writableCalendar(db, profile, calendarId);
     if (target.error) return target;
+    if (target.cal.linked || cal.linked) return { error: 'cant_move' };
   }
-  db.prepare('UPDATE events SET calendar_id = ?, day = ?, time = ?, name = ?, place = ?, updated_at = ? WHERE id = ?')
-    .run(calendarId, value.day, value.time, value.name, value.place, now, id);
-  return { event: view(db.prepare('SELECT * FROM events WHERE id = ?').get(id)) };
+  return { event: found.event, cal, value, calendarId };
+}
+export function saveUpdate(db, { event, value, calendarId }, remoteId = event.remote_id, now = Date.now()) {
+  db.prepare('UPDATE events SET calendar_id = ?, day = ?, time = ?, name = ?, place = ?, remote_id = ?, updated_at = ? WHERE id = ?')
+    .run(calendarId, value.day, value.time, value.name, value.place, remoteId, now, event.id);
+  return { event: view(db.prepare('SELECT * FROM events WHERE id = ?').get(event.id)) };
+}
+export function updateEvent(db, profile, id, body, now = Date.now()) {
+  const ready = prepareUpdate(db, profile, id, body);
+  return ready.error ? ready : saveUpdate(db, ready, ready.event.remote_id, now);
 }
 
-export function removeEvent(db, profile, id) {
+export function prepareRemove(db, profile, id) {
   const found = writableEvent(db, profile, id);
   if (found.error) return found;
-  db.prepare('DELETE FROM events WHERE id = ?').run(id);
-  return { event: view(found.event) };
+  return { event: found.event, cal: calendarsFor(db, profile).find((c) => c.id === found.event.calendar_id) };
+}
+export function saveRemove(db, { event }) {
+  db.prepare('DELETE FROM events WHERE id = ?').run(event.id);
+  return { event: view(event) };
+}
+export function removeEvent(db, profile, id) {
+  const ready = prepareRemove(db, profile, id);
+  return ready.error ? ready : saveRemove(db, ready);
 }
 
 // Only the owner shares their own calendar with the household, or stops sharing it.
