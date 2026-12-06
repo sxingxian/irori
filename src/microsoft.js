@@ -73,3 +73,55 @@ export function microsoftStart(e, homeTz) {
   const ms = Date.parse(`${m[1]}T${m[2]}Z`);
   return Number.isNaN(ms) ? null : homeClock(ms, homeTz);
 }
+
+// Microsoft To Do, with the same app key. Linked lists are two-way, so the one sign-in asks to read and
+// change tasks, and only tasks: linking lists never gives the hub a calendar, or the other way round.
+// "Calendars" in the shared sign-in are lists here.
+const TASKS = 'openid email offline_access https://graph.microsoft.com/Tasks.ReadWrite';
+export const microsoftTodoProvider = {
+  ...microsoftProvider,
+  scopes: TASKS,
+  writeScopes: TASKS,
+  async calendars(get) {
+    const list = await get(`${GRAPH}/me/todo/lists?$top=100`);
+    // Flagged emails is a view of the mailbox, not a list anyone can add to.
+    return (list.value ?? []).filter((l) => l.wellknownListName !== 'flaggedEmails')
+      .map((l) => ({ remoteId: String(l.id), name: String(l.displayName || 'Tasks').slice(0, 24), primary: l.wellknownListName === 'defaultList' }));
+  },
+  async events(get, remoteId, _span, tz) {
+    const out = [];
+    let url = `${GRAPH}/me/todo/lists/${encodeURIComponent(remoteId)}/tasks?$top=100`;
+    for (let i = 0; i < 20 && url; i++) {
+      const data = await get(url);
+      for (const t of data.value ?? []) {
+        if (!t.id) continue;
+        const done = t.status === 'completed';
+        out.push({ remoteId: String(t.id), text: t.title, due: todoDay(t.dueDateTime, tz), doneAt: done ? (Date.parse(`${String(t.completedDateTime?.dateTime ?? '').slice(0, 19)}Z`) || 0) : null });
+      }
+      url = data['@odata.nextLink'] ?? null;
+    }
+    return out;
+  },
+  // Only what changed is sent, so a long title cut short here is never written back cut.
+  async write({ call }, action, remoteId, taskId, v, tz) {
+    const base = `${GRAPH}/me/todo/lists/${encodeURIComponent(remoteId)}/tasks`;
+    const one = `${base}/${encodeURIComponent(taskId ?? '')}`;
+    if (action === 'remove') { await call('DELETE', one); return taskId; }
+    const body = {};
+    if ('text' in v) body.title = v.text;
+    if ('due' in v) body.dueDateTime = v.due ? { dateTime: new Date(homeToMs(v.due, null, tz)).toISOString().slice(0, 19), timeZone: 'UTC' } : null;
+    if ('done' in v) body.status = v.done ? 'completed' : 'notStarted';
+    const r = action === 'add' ? await call('POST', base, body) : await call('PATCH', one, body);
+    return r.id ? String(r.id) : taskId ?? null;
+  },
+};
+
+export const createMicrosoftTodo = (vault, opts) => createDeviceSignIn(vault, microsoftTodoProvider, opts);
+
+// To Do keeps a due day as midnight where the person is, often sent back in UTC; it becomes the home's day.
+export function todoDay(due, homeTz) {
+  const m = /^(\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d)/.exec(String(due?.dateTime ?? ''));
+  if (!m) return null;
+  if (due.timeZone && due.timeZone !== 'UTC') return m[1];
+  return homeClock(Date.parse(`${m[1]}T${m[2]}Z`), homeTz).day;
+}

@@ -309,6 +309,28 @@ test('the picked outside calendar is written there first; if that fails nothing 
   await call('DELETE', `/api/links/${id}`, { owner: 'home' }, cookie);
 });
 
+test('linked lists: managed like linked calendars, and a to-do is changed at its service first', async () => {
+  const cookie = adminCookie;
+  await call('POST', '/api/profile', { to: 'household' }, cookie);
+  assert.equal((await get('/api/listlinks?owner=home', cookie)).error, 'admin_required');
+  await call('POST', '/api/admin', { pin: '4719' }, cookie);
+  assert.deepEqual((await get('/api/listlinks?owner=home', cookie)).ready, { microsoft: false });
+  assert.equal((await call('POST', '/api/listlinks/microsoft/start', { owner: 'home' }, cookie)).error, 'no_app_key');
+  assert.equal((await call('POST', '/api/listlinks/google/start', { owner: 'home' }, cookie)).status, 404, 'not built yet');
+  assert.equal((await call('POST', '/api/listlinks', { owner: 'home', name: 'x', url: 'https://example.com/a.ics' }, cookie)).status, 404, 'no ICS for lists');
+  const acc = Number(db.prepare("INSERT INTO accounts (owner_id, provider, label, created_at) VALUES (NULL, 'microsoft_todo', 'x@outlook.com', 0)").run().lastInsertRowid);
+  const id = Number(db.prepare("INSERT INTO lists (owner_id, name, created_at, account_id, remote_id) VALUES (NULL, 'Chores', 0, ?, 'L1')").run(acc).lastInsertRowid);
+  assert.equal((await call('POST', `/api/listlinks/${id}/write`, { owner: 'home', on: true }, cookie)).status, 404, 'lists are always two-way');
+  assert.equal((await call('POST', '/api/listlinks/microsoft/allow', { owner: 'home', flowId: 'x', listId: id }, cookie)).status, 404);
+  assert.equal((await call('DELETE', `/api/lists/${id}`, {}, cookie)).error, 'linked', 'unlinked in Settings, not from the list');
+  const r = await call('POST', `/api/lists/${id}/todos`, { text: 'Bins' }, cookie);
+  assert.equal(r.error, 'signin_expired', 'no token, so Microsoft was never reached');
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM todos WHERE list_id = ?').get(id).n, 0);
+  await call('DELETE', `/api/listlinks/${id}`, { owner: 'home' }, cookie);
+  assert.ok((await get('/api/audit', cookie)).entries.some((e) => /Removed the linked list Chores from the household/.test(e.what)));
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM accounts WHERE id = ?').get(acc).n, 0);
+});
+
 test('to-do lists follow the profile on the screen, and Today shows what’s due', async () => {
   const cookie = adminCookie;
   await call('POST', '/api/profile', { to: 'household' }, cookie);

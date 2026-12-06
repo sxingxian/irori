@@ -12,7 +12,13 @@ const MSG = {
   too_many: 'That’s the most this can hold. Remove some first.',
   read_only: 'You can look at this list, but not change it.',
   not_found: 'That’s gone. It may have been removed on another screen.',
+  linked: 'This list comes from Microsoft To Do. Unlink it in Settings, Integrations.',
+  no_write_access: 'Microsoft To Do refused the change. Unlink the list and link it again in Settings.',
+  signin_expired: 'The To Do sign-in expired. Link the list again in Settings, Integrations.',
+  microsoft_unreachable: 'Microsoft To Do didn’t answer, so nothing changed. Try again in a minute.',
+  vault_locked: 'Saved keys are locked on the hub, so linked lists can’t change. An admin can fix it in Settings, Security.',
 };
+const SERVICE = { microsoft_todo: 'To Do' };
 const ICON = {
   sun: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>',
   edit: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>',
@@ -56,7 +62,7 @@ async function loadList() {
   view = r.status === 200 ? r : null;
 }
 function drawLists() {
-  $('#lists').innerHTML = lists.map((l) => `<button type="button" data-list="${l.id}" aria-current="${l.id === cur}"><span>${esc(l.name)}${l.mine ? ' <span class="mine">· only you</span>' : ''}</span><small class="num">${l.open}</small></button>`).join('')
+  $('#lists').innerHTML = lists.map((l) => `<button type="button" data-list="${l.id}" aria-current="${l.id === cur}"><span>${esc(l.name)}${l.mine ? ' <span class="mine">· only you</span>' : ''}${l.linked ? ` <span class="mine">· ${SERVICE[l.service] ?? 'linked'}</span>` : ''}</span><small class="num">${l.open}</small></button>`).join('')
     || '<p class="empty">No lists yet. Add one below, like “Shopping”.</p>';
   // A child's new lists are always their own, so there's no choice to show.
   $('#listMineRow').hidden = profile.kind !== 'member' || profile.role === 'child';
@@ -65,8 +71,9 @@ function drawLists() {
 function drawList() {
   const l = view?.list;
   $('#listName').textContent = l ? l.name : 'To-do';
-  $('#listEdit').hidden = !l?.canWrite;
-  $('#listNote').textContent = !l ? '' : l.mine ? 'Only you see this list.' : l.canWrite ? 'Everyone at home sees this list, except guests.' : 'You can look, and tick off what’s for you.';
+  $('#listEdit').hidden = !l?.canWrite || l.linked; // a linked list is renamed or unlinked in Settings
+  $('#listNote').textContent = !l ? '' : l.linked ? (l.canWrite ? 'From Microsoft To Do. Changes here go there too.' : 'From Microsoft To Do. You can look, but not change it.')
+    : l.mine ? 'Only you see this list.' : l.canWrite ? 'Everyone at home sees this list, except guests.' : 'You can look, and tick off what’s for you.';
   $('#todoAdd').hidden = !l?.canWrite;
   const opts = (t) => ({ canWrite: l.canWrite, canTick: l.canWrite || (t.forId != null && t.forId === profile.id) });
   $('#todoOpen').innerHTML = !l ? '' : view.open.items.map((t) => row(t, opts(t))).join('') || '<p class="empty">Nothing left to do.</p>';
@@ -135,7 +142,7 @@ function openTd(t) {
   editing = t;
   $('#tdText').value = t.text;
   $('#tdDue').value = t.due ?? '';
-  $('#tdForBox').hidden = view.list.mine;
+  $('#tdForBox').hidden = view.list.mine || view.list.linked;
   $('#tdFor').innerHTML = '<option value="">Anyone</option>' + members.map((m) => `<option value="${m.id}"${m.id === t.forId ? ' selected' : ''}>${esc(m.name)}</option>`).join('');
   $('#app').inert = true;
   $('#tdSheet').hidden = false;
@@ -150,7 +157,10 @@ function closeTd() {
 async function saveTd(e) {
   e.preventDefault();
   if (!editing) return closeTd();
-  const body = { text: $('#tdText').value.trim(), due: $('#tdDue').value || null, ...(view.list.mine ? {} : { forId: $('#tdFor').value ? Number($('#tdFor').value) : null }) };
+  // Only what changed is sent, so a linked list's service gets nothing it doesn't need.
+  const next = { text: $('#tdText').value.trim(), due: $('#tdDue').value || null, ...(view.list.mine || view.list.linked ? {} : { forId: $('#tdFor').value ? Number($('#tdFor').value) : null }) };
+  const body = Object.fromEntries(Object.entries(next).filter(([k, v]) => v !== editing[k]));
+  if (!Object.keys(body).length) return closeTd();
   const r = await api('PATCH', `/api/todos/${editing.id}`, body);
   if (r.status !== 200) return toast(MSG[r.error] ?? 'That did not save. Try again.');
   closeTd();
