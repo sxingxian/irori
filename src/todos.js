@@ -19,13 +19,18 @@ function text(value, max) {
 const me = (profile) => (profile.kind === 'member' ? profile : null);
 const isChild = (profile) => me(profile)?.role === 'child';
 
-// The lists this profile sees, each with whether it may change it.
+// The lists this profile sees, each with whether it may change it. A linked list changes only once
+// someone turned on "Edit here" for it; until then it's read-only for everyone.
 export function listsFor(db, profile) {
   if (profile.kind === 'guest') return [];
   const m = me(profile);
-  return db.prepare(`SELECT l.id, l.owner_id, l.name, (SELECT COUNT(*) FROM todos t WHERE t.list_id = l.id AND t.done_at IS NULL) AS open
-                     FROM lists l WHERE l.owner_id IS NULL OR l.owner_id = ? ORDER BY l.owner_id IS NOT NULL, l.created_at, l.id`).all(m?.id ?? -1)
-    .map((l) => ({ id: l.id, name: l.name, mine: l.owner_id !== null, open: l.open, canWrite: l.owner_id !== null || !isChild(profile) || CHILD_EDITS_HOUSEHOLD }));
+  return db.prepare(`SELECT l.id, l.owner_id, l.name, l.account_id, l.writable, a.provider, (SELECT COUNT(*) FROM todos t WHERE t.list_id = l.id AND t.done_at IS NULL) AS open
+                     FROM lists l LEFT JOIN accounts a ON a.id = l.account_id WHERE l.owner_id IS NULL OR l.owner_id = ? ORDER BY l.owner_id IS NOT NULL, l.created_at, l.id`).all(m?.id ?? -1)
+    .map((l) => {
+      const allowed = l.owner_id !== null || !isChild(profile) || CHILD_EDITS_HOUSEHOLD;
+      const linked = l.account_id !== null;
+      return { id: l.id, name: l.name, mine: l.owner_id !== null, open: l.open, linked, service: linked ? l.provider : null, canWrite: allowed && (!linked || !!l.writable) };
+    });
 }
 
 // A list you can't see is "not found", so nothing about it leaks.
@@ -37,6 +42,11 @@ function writableList(db, profile, id) {
   if (!l) return { error: 'not_found' };
   if (!l.canWrite) return { error: 'read_only' };
   return { list: l };
+}
+// A linked list is renamed or unlinked where it was linked (Settings), not from the list itself.
+function ownList(db, profile, id) {
+  const found = writableList(db, profile, id);
+  return found.list?.linked ? { error: 'linked' } : found;
 }
 
 export function addList(db, profile, { name, mine }, now = Date.now()) {
@@ -54,7 +64,7 @@ export function addList(db, profile, { name, mine }, now = Date.now()) {
 }
 
 export function renameList(db, profile, id, { name }) {
-  const found = writableList(db, profile, id);
+  const found = ownList(db, profile, id);
   if (found.error) return found;
   const n = text(name, 24);
   if (!n) return { error: 'bad_name' };
@@ -65,7 +75,7 @@ export function renameList(db, profile, id, { name }) {
 }
 
 export function removeList(db, profile, id) {
-  const found = writableList(db, profile, id);
+  const found = ownList(db, profile, id);
   if (found.error) return found;
   db.prepare('DELETE FROM lists WHERE id = ?').run(id);
   return { list: found.list };
@@ -88,12 +98,14 @@ export function listTodos(db, profile, id, { openPage = 0, donePage = 0 } = {}) 
 
 function forProblem(db, list, forId) {
   if (forId === null || forId === undefined) return { value: null };
-  if (list.mine) return { error: 'bad_value' }; // your own list is only ever for you
+  if (list.mine || list.linked) return { error: 'bad_value' }; // your own list is only ever for you; the other app has no household members
   if (!Number.isSafeInteger(forId) || !db.prepare('SELECT 1 FROM members WHERE id = ?').get(forId)) return { error: 'bad_value' };
   return { value: forId };
 }
 
-export function addTodo(db, profile, listId, body, now = Date.now()) {
+// Each change is checked first (prepare…) and kept after (save…), so a linked list can be changed at its
+// service in between: if the service refuses, nothing changes here. value holds only what changes.
+export function prepareAddTodo(db, profile, listId, body) {
   const found = writableList(db, profile, listId);
   if (found.error) return found;
   const t = text(body.text, 80);
@@ -102,8 +114,12 @@ export function addTodo(db, profile, listId, body, now = Date.now()) {
   const who = forProblem(db, found.list, body.forId);
   if (who.error) return who;
   if (db.prepare('SELECT COUNT(*) AS n FROM todos WHERE list_id = ?').get(listId).n >= MAX_TODOS) return { error: 'too_many' };
-  const id = Number(db.prepare('INSERT INTO todos (list_id, text, due, for_id, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(listId, t, body.due ?? null, who.value, me(profile)?.id ?? null, now, now).lastInsertRowid);
+  return { list: found.list, value: { text: t, due: body.due ?? null, forId: who.value } };
+}
+export function saveAddTodo(db, profile, ready, remoteId = null, now = Date.now()) {
+  const { list, value: v } = ready;
+  const id = Number(db.prepare('INSERT INTO todos (list_id, text, due, for_id, created_by, created_at, updated_at, remote_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(list.id, v.text, v.due, v.forId, me(profile)?.id ?? null, now, now, remoteId).lastInsertRowid);
   return { todo: view(db.prepare('SELECT * FROM todos WHERE id = ?').get(id)) };
 }
 
@@ -114,35 +130,53 @@ function todoOf(db, profile, id) {
 }
 
 // Changes text, day or who it's for. Only fields that are sent change.
-export function updateTodo(db, profile, id, body, now = Date.now()) {
+export function prepareUpdateTodo(db, profile, id, body) {
   const found = todoOf(db, profile, id);
   if (found.error) return found;
   if (!found.list.canWrite) return { error: 'read_only' };
-  const next = { text: found.todo.text, due: found.todo.due, for_id: found.todo.for_id };
-  if ('text' in body) { next.text = text(body.text, 80); if (!next.text) return { error: 'bad_text' }; }
-  if ('due' in body) { if (body.due !== null && !dayOk(body.due)) return { error: 'bad_day' }; next.due = body.due; }
-  if ('forId' in body) { const who = forProblem(db, found.list, body.forId); if (who.error) return who; next.for_id = who.value; }
-  db.prepare('UPDATE todos SET text = ?, due = ?, for_id = ?, updated_at = ? WHERE id = ?').run(next.text, next.due, next.for_id, now, id);
-  return { todo: view(db.prepare('SELECT * FROM todos WHERE id = ?').get(id)) };
+  const value = {};
+  if ('text' in body) { value.text = text(body.text, 80); if (!value.text) return { error: 'bad_text' }; }
+  if ('due' in body) { if (body.due !== null && !dayOk(body.due)) return { error: 'bad_day' }; value.due = body.due; }
+  if ('forId' in body) { const who = forProblem(db, found.list, body.forId); if (who.error) return who; value.forId = who.value; }
+  return { ...found, value };
+}
+export function saveUpdateTodo(db, ready, now = Date.now()) {
+  const { todo: t, value: v } = ready;
+  db.prepare('UPDATE todos SET text = ?, due = ?, for_id = ?, updated_at = ? WHERE id = ?')
+    .run(v.text ?? t.text, 'due' in v ? v.due : t.due, 'forId' in v ? v.forId : t.for_id, now, t.id);
+  return { todo: view(db.prepare('SELECT * FROM todos WHERE id = ?').get(t.id)) };
 }
 
-export function setDone(db, profile, id, done, now = Date.now()) {
+export function prepareDone(db, profile, id, done) {
   if (typeof done !== 'boolean') return { error: 'bad_value' };
   const found = todoOf(db, profile, id);
   if (found.error) return found;
   const forMe = CHILD_TICKS_OWN_TODOS && found.todo.for_id !== null && found.todo.for_id === me(profile)?.id;
   if (!found.list.canWrite && !forMe) return { error: 'read_only' };
-  db.prepare('UPDATE todos SET done_at = ?, updated_at = ? WHERE id = ?').run(done ? now : null, now, id);
-  return { todo: view(db.prepare('SELECT * FROM todos WHERE id = ?').get(id)) };
+  return { ...found, value: { done } };
+}
+export function saveDone(db, ready, now = Date.now()) {
+  db.prepare('UPDATE todos SET done_at = ?, updated_at = ? WHERE id = ?').run(ready.value.done ? now : null, now, ready.todo.id);
+  return { todo: view(db.prepare('SELECT * FROM todos WHERE id = ?').get(ready.todo.id)) };
 }
 
-export function removeTodo(db, profile, id) {
+export function prepareRemoveTodo(db, profile, id) {
   const found = todoOf(db, profile, id);
   if (found.error) return found;
   if (!found.list.canWrite) return { error: 'read_only' };
-  db.prepare('DELETE FROM todos WHERE id = ?').run(id);
-  return { todo: view(found.todo) };
+  return { ...found, value: {} };
 }
+export function saveRemoveTodo(db, ready) {
+  db.prepare('DELETE FROM todos WHERE id = ?').run(ready.todo.id);
+  return { todo: view(ready.todo) };
+}
+
+// For lists kept only on the hub, check and keep in one step.
+const both = (prepare, save) => (db, profile, ...args) => { const r = prepare(db, profile, ...args); return r.error ? r : save(db, r); };
+export const addTodo = (db, profile, listId, body, now = Date.now()) => { const r = prepareAddTodo(db, profile, listId, body); return r.error ? r : saveAddTodo(db, profile, r, null, now); };
+export const updateTodo = both(prepareUpdateTodo, saveUpdateTodo);
+export const setDone = both(prepareDone, saveDone);
+export const removeTodo = both(prepareRemoveTodo, saveRemoveTodo);
 
 // The Today card: open to-dos due today or earlier, in lists this profile sees.
 // A member sees what's for them or for anyone; the household screen sees everything that's due.
