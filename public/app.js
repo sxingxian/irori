@@ -1,6 +1,7 @@
 import { startWeather } from './weather.js';
 import { startPeople } from './people.js';
 import { startCalendar, calendarFor, showCalendar } from './calendar.js';
+import { startTodos, todosFor, showTodos } from './todos.js';
 import { $, api, pad, toast, wrongPin, MESSAGES, askNewPin, PASSKEY, getPasskey, passkeysWork, setPasskeysHere, showHomeName } from './ui.js';
 
 const SETUP_PIN = '8888';
@@ -47,9 +48,9 @@ async function setupPin(memberId) {
   }
 }
 
-// Children and guests never see Settings, and guests no calendar; the hub refuses them anyway.
-const HIDE = { child: ['settings'], guest: ['settings', 'calendar'] };
-const VIEWS = ['now', 'calendar', 'settings'];
+// Children and guests never see Settings, and guests no calendar or lists; the hub refuses them anyway.
+const HIDE = { child: ['settings'], guest: ['settings', 'calendar', 'todo'] };
+const VIEWS = ['now', 'calendar', 'todo', 'settings'];
 let role = 'household';
 function route() {
   let view = VIEWS.find((v) => location.hash === `#${v}`) ?? 'now';
@@ -62,6 +63,7 @@ function route() {
   }
   for (const v of document.querySelectorAll('.view')) v.classList.toggle('on', v.id === `v-${view}`);
   if (view === 'calendar' && view !== shownView) showCalendar();
+  if (view === 'todo' && view !== shownView) showTodos();
   shownView = view;
 }
 let shownView = null;
@@ -96,12 +98,14 @@ if (me.mustChangePin) { await setupPin(me.setupMemberId); me = await api('GET', 
 else pad.close();
 
 startCalendar();
+startTodos();
 // Whenever the person using the screen changes, the greeting and the menu follow.
-startPeople(me, (profile) => {
+startPeople(me, (profile, members) => {
   role = profile.role;
   person = profile.kind === 'member' ? profile.name : null;
   route();
   calendarFor(profile);
+  todosFor(profile, members);
   tick();
 });
 startWeather({ api, toast });

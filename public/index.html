@@ -21,6 +21,7 @@
   <nav>
    <a href="#now" data-view="now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg>Now</a>
    <a href="#calendar" data-view="calendar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Calendar</a>
+   <a href="#todo" data-view="todo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6l2 2 3-3M4 13l2 2 3-3M12 7h8M12 14h8M12 20h8"/></svg>To-do</a>
    <a href="#settings" data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></svg>Settings</a>
   </nav>
   <button class="prof" id="prof" type="button" aria-haspopup="dialog"><span class="av" id="profAv" aria-hidden="true"></span><span id="profName">Household</span></button>
@@ -41,7 +42,39 @@
       <div id="nextUp"></div>
       <nav class="pager" id="nextPager" aria-label="Next up pages"></nav>
      </section>
+     <section class="gl pad" id="todayCard" aria-labelledby="todayT" hidden>
+      <div class="cardh"><h2 id="todayT">Today</h2><a class="pill ib" href="#todo" aria-label="All to-dos" title="All to-dos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 6l6 6-6 6"/></svg></a></div>
+      <div id="todayList"></div>
+      <nav class="pager" id="todayPager" aria-label="Today pages"></nav>
+     </section>
     </div>
+   </div>
+  </section>
+
+  <section class="view" id="v-todo" aria-labelledby="todoT">
+   <div class="vh"><div><h1 id="todoT">To-do</h1><p>Lists kept on the hub. No outside account needed.</p></div></div>
+   <div class="todo">
+    <section class="gl pad" aria-label="Lists">
+     <div class="lists" id="lists"></div>
+     <form class="find" id="listAdd">
+      <input class="f" id="listIn" maxlength="24" autocomplete="off" placeholder="New list" aria-label="New list name">
+      <button class="pill" type="submit">Add</button>
+     </form>
+     <div class="acts" id="listMineRow" hidden><button class="pill chip" type="button" id="listMine" aria-pressed="false">Only me</button></div>
+    </section>
+    <section class="gl pad" aria-labelledby="listName">
+     <div class="cardh"><h2 id="listName"></h2><button class="pill ib" type="button" id="listEdit" aria-label="Edit list" title="Edit list" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg></button></div>
+     <p class="meta" id="listNote"></p>
+     <form class="find" id="todoAdd">
+      <input class="f" id="todoIn" maxlength="80" autocomplete="off" placeholder="Add a to-do" aria-label="New to-do">
+      <button class="pill solid" type="submit">Add</button>
+     </form>
+     <div class="tds" id="todoOpen"></div>
+     <nav class="pager" id="openPager" aria-label="To-do pages" hidden></nav>
+     <h3 id="doneH" hidden></h3>
+     <div class="tds" id="todoDone"></div>
+     <nav class="pager" id="donePager" aria-label="Done pages" hidden></nav>
+    </section>
    </div>
   </section>
 
@@ -248,6 +281,37 @@
   <div class="acts">
    <button class="pill solid" type="submit" id="evSave">Add</button>
    <button class="pill" type="button" id="evCancel">Cancel</button>
+  </div>
+ </form>
+</div>
+
+<div class="ov" id="tdSheet" role="dialog" aria-modal="true" aria-labelledby="tdT" hidden>
+ <form class="sheet gl wide" id="tdForm" tabindex="-1">
+  <h2 id="tdT">Edit to-do</h2>
+  <label class="lbl" for="tdText">What</label>
+  <input class="f" id="tdText" maxlength="80" autocomplete="off" required>
+  <div class="evform">
+   <div><label class="lbl" for="tdDue">Due (optional)</label><input class="f num" id="tdDue" type="date" min="2000-01-01" max="2100-12-31"></div>
+   <div id="tdForBox"><label class="lbl" for="tdFor">For</label><select class="f" id="tdFor"></select></div>
+  </div>
+  <div class="acts">
+   <button class="pill solid" type="submit">Save</button>
+   <button class="pill" type="button" id="tdCancel">Cancel</button>
+   <button class="pill ib" type="button" id="tdRemove" aria-label="Remove this to-do" title="Remove"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg></button>
+  </div>
+ </form>
+</div>
+
+<div class="ov" id="lsSheet" role="dialog" aria-modal="true" aria-labelledby="lsT" hidden>
+ <form class="sheet gl" id="lsForm" tabindex="-1">
+  <h2 id="lsT">Edit list</h2>
+  <label class="lbl" for="lsName">Name</label>
+  <input class="f" id="lsName" maxlength="24" autocomplete="off" required>
+  <p class="meta" id="lsWarn"></p>
+  <div class="acts">
+   <button class="pill solid" type="submit">Save</button>
+   <button class="pill" type="button" id="lsCancel">Cancel</button>
+   <button class="pill" type="button" id="lsRemove">Remove list</button>
   </div>
  </form>
 </div>
