@@ -153,6 +153,7 @@ main{padding:28px clamp(18px,3vw,44px) 140px;max-width:1360px;width:100%}
 .set2{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:clamp(20px,4vw,48px);align-items:start}
 #memList{display:grid;gap:4px;margin-top:14px}#memList .r{margin-top:0}
 .mhead{display:flex;align-items:center;gap:14px;margin-bottom:8px}
+.hostport{display:grid;grid-template-columns:minmax(0,1fr) 7em;gap:12px}
 .lbl{display:block;font-size:13px;color:var(--mute);font-weight:500;margin:18px 0 8px}
 .acts.tight{margin-top:0;flex:none}
 @media(max-width:760px){

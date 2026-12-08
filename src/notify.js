@@ -9,8 +9,14 @@ const PAGE = 8;
 const MERGE_MS = 3600_000;
 const AUDIENCES = ['everyone', 'adults', 'admins', 'member'];
 const listeners = new Set(); // screens waiting to hear that something changed (they then ask what)
+const sinks = new WeakMap(); // per home: channels that leave the house (email), told of new notices, not repeats
 
 export function onNotice(fn) { listeners.add(fn); return () => listeners.delete(fn); }
+export function addSink(db, fn) {
+  if (!sinks.has(db)) sinks.set(db, new Set());
+  sinks.get(db).add(fn);
+  return () => sinks.get(db).delete(fn);
+}
 
 const clip = (s, n) => String(s ?? '').replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, ' ').trim().slice(0, n);
 
@@ -28,6 +34,8 @@ export function notify(db, { kind, title, body = '', level = 'info', to = 'every
     id = Number(db.prepare('INSERT INTO notices (at, kind, level, title, body, audience, member_id, key) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
       .run(now, clip(kind, 40), level === 'alert' ? 'alert' : 'info', clip(title, 120), clip(body, 300), to, memberId, k).lastInsertRowid);
     db.prepare('DELETE FROM notices WHERE at < ? OR id <= ?').run(now - KEEP_MS, id - MAX);
+    const notice = { id, kind, level, title: clip(title, 120), body: clip(body, 300), audience: to, memberId };
+    for (const fn of sinks.get(db) ?? []) { try { fn(notice); } catch {} }
   }
   for (const fn of listeners) { try { fn(); } catch {} }
   return id;

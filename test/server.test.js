@@ -406,6 +406,25 @@ test('notes take handwriting bigger than other requests, up to a limit', async (
   assert.equal((await call('DELETE', `/api/notes/${big.note.id}`, {}, cookie)).status, 200);
 });
 
+test('email settings are for admins, and the password never comes back', async () => {
+  const cookie = adminCookie;
+  db.prepare("UPDATE settings SET value = '0' WHERE key = 'pin_locked_until'").run();
+  await call('POST', '/api/admin', { pin: '4719' }, cookie);
+  const saved = await call('PUT', '/api/notify/email', { on: true, host: 'smtp.example.com', port: 587, user: 'me', password: 'app-password-9876', from: 'home@example.com' }, cookie);
+  assert.equal(saved.status, 200);
+  assert.equal(saved.email.passwordEnd, '9876');
+  const got = await get('/api/notify', cookie);
+  assert.ok(!JSON.stringify(got).includes('app-password'));
+  assert.equal((await call('PUT', '/api/notify/email', { host: 'bad host', port: 587, from: 'home@example.com' }, cookie)).error, 'smtp_bad_server');
+  const sam = got.contacts[1];
+  assert.equal((await call('PUT', `/api/members/${sam.id}/contact`, { email: 'nope', notifyEmail: true }, cookie)).error, 'bad_email');
+  const c = await call('PUT', `/api/members/${sam.id}/contact`, { email: 'sam@example.com', notifyEmail: true }, cookie);
+  assert.deepEqual(c.contacts.find((x) => x.id === sam.id), { id: sam.id, email: 'sam@example.com', notifyEmail: true });
+  assert.ok(!(await get('/api/me', cookie)).members.some((m) => 'email' in m), 'addresses stay off the member list');
+  await call('POST', '/api/profile', { to: 'household' }, cookie);
+  assert.equal((await get('/api/notify', cookie)).error, 'admin_required');
+});
+
 test('changing your own PIN needs the current one and signs out its other screens', async () => {
   const [admin] = (await get('/api/me', adminCookie)).members;
   const other = cookieOf(await json('POST', '/api/session', { pin: '4719' }));

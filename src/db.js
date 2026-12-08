@@ -183,6 +183,9 @@ const MIGRATIONS = [
      reader TEXT NOT NULL,
      PRIMARY KEY (notice_id, reader)
    ) STRICT;`,
+  // 16: where a member gets notices by email (email.js). Admins only ever see these.
+  `ALTER TABLE members ADD COLUMN email TEXT;
+   ALTER TABLE members ADD COLUMN notify_email INTEGER NOT NULL DEFAULT 0 CHECK (notify_email IN (0, 1));`,
 ];
 
 export function openDb(file) {
