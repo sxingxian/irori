@@ -88,3 +88,17 @@ test('Google Tasks lists sync both ways', async () => {
   assert.deepEqual(sent.at(-1).body, { status: 'needsAction', completed: null });
   assert.ok(sent.every((x) => /^https:\/\/(oauth2|tasks)\.googleapis\.com\//.test(x.url)), 'only Google’s own hosts');
 });
+
+test('without a Tailscale address, the person pastes the way back, and only the right one counts', async () => {
+  const { google } = setup();
+  const local = 'http://localhost/oauth/google';
+  const f = await google.start('home', { redirectUri: local });
+  const state = new URL(f.authUrl).searchParams.get('state');
+  for (const bad of ['nonsense', `https://evil.example/oauth/google?state=${state}&code=good`, `${local}?state=other&code=good`, `${local}?state=${state}&code=good`.padEnd(5000, 'x')]) {
+    assert.deepEqual(await google.paste(f.flowId, 'home', bad), { error: 'bad_address' }, bad.slice(0, 40));
+  }
+  assert.deepEqual(await google.paste(f.flowId, 4, `${local}?state=${state}&code=good`), { error: 'flow_expired' }, 'only the owner can finish it');
+  const r = await google.paste(f.flowId, 'home', ` ${local}?state=${state}&code=good&scope=x `);
+  assert.equal(r.done, true);
+  assert.equal(r.email, 'sam@gmail.com');
+});

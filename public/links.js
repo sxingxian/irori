@@ -33,14 +33,18 @@ const MSG = {
   too_many_lists: 'Up to 12 lists each, counting lists made on the hub.',
   pick_a_section: 'Pick at least one section.',
   too_many_sections: 'Up to 5 sections or pages each.',
+  bad_address: 'That isn’t the address Google opened for this sign-in. Copy the whole address of the page that didn’t load.',
+  bad_redirect: 'The hub couldn’t work out where Google should send you back. Try again.',
 };
 const ERR = { signin_expired: 'Sign-in expired. Remove it and sign in again', bad_app_key: 'The home’s app key was refused', no_app_key: 'The home’s app key is gone', google_unreachable: 'Couldn’t reach Google on the last try', microsoft_unreachable: 'Couldn’t reach Microsoft on the last try', link_unreachable: 'Couldn’t reach it on the last try', link_too_large: 'Too large to read', not_a_calendar: 'Not an ICS calendar any more', link_refused: 'Link refused', vault_locked: 'Saved keys are locked', notion_unreachable: 'Couldn’t reach Notion on the last try', notion_not_shared: 'No longer shared with the integration in Notion', notion_not_a_list: 'Its done column is gone in Notion' };
 // The sign-in page each service uses. Fixed here, not taken from the hub's reply.
 const PROVIDERS = {
   google: { label: 'Google', page: 'https://www.google.com/device', short: 'google.com/device' },
+  google_web: { label: 'Google' },
   microsoft: { label: 'Microsoft', page: 'https://microsoft.com/devicelogin', short: 'microsoft.com/devicelogin' },
   notion: { label: 'Notion', key: true }, // a pasted key instead of a code
 };
+const LIST_SERVICE = { microsoft: 'Microsoft To Do', google: 'Google Tasks', notion: 'Notion' };
 // What differs between linked calendars and linked lists.
 const KINDS = {
   calendars: {
@@ -56,15 +60,15 @@ const KINDS = {
     removed: (l) => `Removed “${l.name}”. Its events are gone from this home.`,
   },
   lists: {
-    api: '/api/listlinks', providers: ['microsoft', 'notion'], ics: false,
-    service: (k) => (k === 'notion' ? 'Notion' : 'Microsoft To Do'), signIn: (k) => (k === 'notion' ? 'Link Notion' : 'Link Microsoft To Do'),
+    api: '/api/listlinks', providers: ['microsoft', 'google', 'notion'], ics: false,
+    service: (k) => LIST_SERVICE[k], signIn: (k) => `Link ${LIST_SERVICE[k]}`,
     count: (n) => `${n} to-do${n === 1 ? '' : 's'}`, empty: 'No linked lists. Lists on the hub work without any.',
-    note: (who, name) => (who === 'home' ? 'Everyone at home sees these, except guests. Changes made on the hub go back to To Do or Notion too.' : `${name ? `${esc(name)}’s own` : 'Your own'} lists, seen only when ${name ? esc(name) : 'you'} use${name ? 's' : ''} the screen. Changes go back to where they came from.`),
+    note: (who, name) => (who === 'home' ? 'Everyone at home sees these, except guests. Changes made on the hub go back there too.' : `${name ? `${esc(name)}’s own` : 'Your own'} lists, seen only when ${name ? esc(name) : 'you'} use${name ? 's' : ''} the screen. Changes go back to where they came from.`),
     write: null, // linked lists are always two-way
     pick: 'Pick the lists this home should show.', pickH: 'Lists to show', pickError: 'pick_a_list',
     share: 'database irori should show',
     linked: (r) => `Linked ${r.added} list${r.added === 1 ? '' : 's'} from ${r.account}. They refresh every 5 minutes.`,
-    removed: (l) => `Unlinked “${l.name}”. It’s still in ${l.kind === 'notion' ? 'Notion' : 'Microsoft To Do'}.`,
+    removed: (l) => `Unlinked “${l.name}”. It’s still in ${LIST_SERVICE[l.kind] ?? 'the other app'}.`,
   },
   notes: {
     api: '/api/notelinks', providers: ['microsoft', 'notion'], ics: false,
@@ -114,7 +118,7 @@ function draw(v) {
       + `<button class="pill ib" type="button" data-lrm="${l.id}" aria-label="Remove ${esc(l.name)}" title="Remove">${ICON.remove}</button></div></div>`).join('')
       || `<p class="empty">${K.empty}</p>`}</div>`
     + `<div class="acts">${K.providers.filter((k) => ready[k]).map((k) => `<button class="pill" type="button" data-gstart="${k}">${K.signIn(k)}</button>`).join('')}${K.ics ? '<button class="pill" type="button" data-ladd>Add an ICS link</button>' : ''}</div>`
-    + (K.providers.every((k) => ready[k]) ? '' : `<p class="meta">To ${K.ics ? 'sign in with' : 'link'} ${K.providers.filter((k) => !ready[k]).map((k) => (K.ics ? PROVIDERS[k].label : K.service(k))).join(' or ')}${K.ics ? ' instead' : ''}, an admin sets up the home’s ${K.providers.filter((k) => !ready[k]).map((k) => PROVIDERS[k].label).join(' and ')} app key in Settings, Integrations.</p>`);
+    + (K.providers.every((k) => ready[k]) ? '' : `<p class="meta">To ${K.ics ? 'sign in with' : 'link'} ${K.providers.filter((k) => !ready[k]).map((k) => (K.ics ? PROVIDERS[k].label : K.service(k))).join(' or ')}${K.ics ? ' instead' : ''}, an admin sets up the home’s ${K.providers.filter((k) => !ready[k]).map((k) => (!K.ics && k === 'google' ? 'Google web' : PROVIDERS[k].label)).join(' and ')} app key in Settings, Integrations.</p>`);
 }
 
 async function onClick(e) {
@@ -202,6 +206,7 @@ async function startSignIn(v, provider, writeTo = null) {
   const r = await api('POST', `${K.api}/${provider}/start`, { owner, write: !!writeTo });
   if (r.status !== 200) return toast(MSG[r.error] ?? 'That did not work. Try again.');
   flow = { v, provider, id: r.flowId, owner, until: Date.now() + r.expiresIn * 1000, writeTo };
+  if (r.authUrl) return showWeb(r);
   const p = PROVIDERS[provider];
   $('#gT').textContent = K.signIn(provider);
   $('#gLink').href = p.page;
@@ -209,8 +214,7 @@ async function startSignIn(v, provider, writeTo = null) {
   $('#gCode').textContent = r.userCode;
   $('#gWait').textContent = writeTo ? K.allowText(writeTo) : 'Waiting for you to sign in…';
   $('#gStep1').hidden = false;
-  $('#gKeyStep').hidden = true;
-  $('#gKeyGo').hidden = true;
+  for (const id of ['gKeyStep', 'gKeyGo', 'gWebStep', 'gPasteGo']) $(`#${id}`).hidden = true;
   $('#gStep2').hidden = true;
   $('#gAdd').hidden = true;
   $('#app').inert = true;
@@ -235,9 +239,7 @@ function showPick(r) {
   $('#gPickH').textContent = KINDS[flow.v.kind].pickH;
   $('#gCals').innerHTML = r.calendars.map((c, i) => `<label><input type="checkbox" value="${i}"${c.primary ? ' checked' : ''}><span>${esc(c.name)}${c.primary ? ' <span class="mute">· main</span>' : ''}</span></label>`).join('');
   flow.calendars = r.calendars;
-  $('#gStep1').hidden = true;
-  $('#gKeyStep').hidden = true;
-  $('#gKeyGo').hidden = true;
+  for (const id of ['gStep1', 'gKeyStep', 'gKeyGo', 'gWebStep', 'gPasteGo']) $(`#${id}`).hidden = true;
   $('#gStep2').hidden = false;
   $('#gAdd').hidden = false;
   if (!r.calendars.length) $('#gCals').innerHTML = '<p class="empty">Nothing is shared with this key yet. In Notion, add the integration to a database under •••, Connections, then try again.</p>';
@@ -265,13 +267,43 @@ async function allowWrite() {
   if (cur) load(cur);
   toast(K.turnedOn(writeTo));
 }
+/* ---------- Google Tasks: a sign-in in the browser. It comes back to the hub by itself on its Tailscale
+   address; anywhere else the person pastes the address of the page that didn't load. */
+function showWeb(r) {
+  // Only Google's own sign-in page is ever opened from here.
+  if (!/^https:\/\/accounts\.google\.com\//.test(r.authUrl)) { flow = null; return toast('That did not work. Try again.'); }
+  $('#gT').textContent = KINDS[flow.v.kind].signIn(flow.provider);
+  $('#gWebStep').reset();
+  $('#gWebGo').href = r.authUrl;
+  $('#gPaste').hidden = !r.paste;
+  $('#gPasteIn').required = !!r.paste;
+  $('#gWebWait').hidden = !!r.paste;
+  for (const [id, show] of [['gWebStep', 1], ['gPasteGo', r.paste], ['gKeyStep', 0], ['gKeyGo', 0], ['gStep1', 0], ['gStep2', 0], ['gAdd', 0]]) $(`#${id}`).hidden = !show;
+  $('#app').inert = true;
+  $('#gSheet').hidden = false;
+  $('#gWebGo').focus();
+  pollSignIn(); // also notices a sign-in that came back by itself
+}
+async function sendPaste(e) {
+  e.preventDefault();
+  if (!flow) return;
+  $('#gPasteGo').disabled = true;
+  const r = await api('POST', `${KINDS[flow.v.kind].api}/${flow.provider}/paste`, { owner: flow.owner, flowId: flow.id, address: $('#gPasteIn').value });
+  $('#gPasteGo').disabled = false;
+  if (!flow) return;
+  if (r.error === 'bad_address') return toast(MSG.bad_address);
+  if (r.error) { closeSignIn(); return toast(MSG[r.error] ?? 'That did not work. Try again.'); }
+  if (r.pending) return;
+  clearTimeout(pollTimer);
+  showPick(r);
+}
 /* ---------- Notion: a pasted key from the home's own integration, checked by the hub, then the same picking step */
 function askKey(v, provider) {
   flow = { v, provider, owner: v.owner, until: Date.now() + 10 * 60_000 };
   $('#gT').textContent = KINDS[v.kind].signIn(provider);
   $('#gKeyStep').reset();
   $('#gShare').textContent = KINDS[v.kind].share;
-  for (const [id, show] of [['gKeyStep', 1], ['gKeyGo', 1], ['gStep1', 0], ['gStep2', 0], ['gAdd', 0]]) $(`#${id}`).hidden = !show;
+  for (const [id, show] of [['gKeyStep', 1], ['gKeyGo', 1], ['gWebStep', 0], ['gPasteGo', 0], ['gStep1', 0], ['gStep2', 0], ['gAdd', 0]]) $(`#${id}`).hidden = !show;
   $('#app').inert = true;
   $('#gSheet').hidden = false;
   $('#gKey').focus();
@@ -301,19 +333,30 @@ function closeSignIn() {
 /* ---------- the home's app keys (admins, Settings, Integrations): #gapp… for Google, #mapp… for Microsoft */
 const APPS = {
   google: { el: 'gapp', fields: () => ({ clientId: $('#gappId').value.trim(), clientSecret: $('#gappSecret').value.trim() }) },
+  google_web: { el: 'gwapp', fields: () => ({ clientId: $('#gwappId').value.trim(), clientSecret: $('#gwappSecret').value.trim() }) },
   microsoft: { el: 'mapp', fields: () => ({ clientId: $('#mappId').value.trim() }) },
 };
+const APP_NAME = { google: 'Google', google_web: 'Google web', microsoft: 'Microsoft' };
+const APP_FOR = { google: 'their calendars', google_web: 'Google Tasks', microsoft: 'calendars, To Do lists and OneNote' };
 const day = (t) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 async function drawApp(k) {
   const r = await api('GET', `/api/apps/${k}`);
   if (r.status !== 200) return;
   const { el } = APPS[k], label = PROVIDERS[k].label;
-  $(`#${el}Txt`).innerHTML = r.saved ? `Saved<small>People can sign in with ${label}. Saved ${esc(day(r.updatedAt))}.</small>` : `Not set up<small>Lets people sign in with ${label} to link ${k === 'microsoft' ? 'calendars, To Do lists and OneNote' : 'their calendars'}.</small>`;
+  $(`#${el}Txt`).innerHTML = r.saved ? `Saved<small>People can sign in with ${label}. Saved ${esc(day(r.updatedAt))}.</small>` : `Not set up<small>Lets people sign in with ${label} to link ${APP_FOR[k]}.</small>`;
   $(`#${el}Set`).textContent = r.saved ? 'Replace' : 'Set up';
   $(`#${el}Del`).hidden = !r.saved;
 }
 export function showAppKeys() { for (const k of Object.keys(APPS)) drawApp(k); }
-function openApp(k) { const { el } = APPS[k]; $(`#${el}Form`).reset(); $('#app').inert = true; $(`#${el}Sheet`).hidden = false; $(`#${el}Id`).focus(); }
+function openApp(k) {
+  const { el } = APPS[k];
+  // On the hub's Tailscale address, the way back for Google Tasks is known exactly.
+  if (k === 'google_web' && location.hostname.endsWith('.ts.net')) { $('#gwBack').textContent = `https://${location.host}/oauth/google`; $('#gwBackNote').hidden = true; }
+  $(`#${el}Form`).reset();
+  $('#app').inert = true;
+  $(`#${el}Sheet`).hidden = false;
+  $(`#${el}Id`).focus();
+}
 function closeApp() {
   for (const { el } of Object.values(APPS)) {
     if ($(`#${el}Sheet`).hidden) continue;
@@ -329,14 +372,14 @@ async function saveApp(k, e) {
   closeApp();
   await drawApp(k);
   for (const v of views.values()) load(v);
-  toast(`${PROVIDERS[k].label} app key saved. People can sign in with ${PROVIDERS[k].label} now.`);
+  toast(`${APP_NAME[k]} app key saved. People can sign in with ${PROVIDERS[k].label} now.`);
 }
 async function removeApp(k) {
   const r = await api('DELETE', `/api/apps/${k}`);
   if (r.status !== 200) return toast(MSG[r.error] ?? 'That did not work. Try again.');
   await drawApp(k);
   for (const v of views.values()) load(v);
-  toast(`${PROVIDERS[k].label} app key removed. What was linked with it stops syncing until it’s set up again.`);
+  toast(`${APP_NAME[k]} app key removed. What was linked with it stops syncing until it’s set up again.`);
 }
 
 let started = false;
@@ -349,6 +392,7 @@ export function showLinks(next) {
     $('#gCancel').addEventListener('click', closeSignIn);
     $('#gStep2').addEventListener('submit', finishSignIn);
     $('#gKeyStep').addEventListener('submit', sendKey);
+    $('#gWebStep').addEventListener('submit', sendPaste);
     for (const [k, { el }] of Object.entries(APPS)) {
       $(`#${el}Set`).addEventListener('click', () => openApp(k));
       $(`#${el}Cancel`).addEventListener('click', closeApp);

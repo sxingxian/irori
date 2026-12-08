@@ -192,6 +192,8 @@
      <div id="adminNotes"></div>
      <h3>Google app key</h3>
      <div class="r" id="gappRow"><div class="txt" id="gappTxt">Not set up<small>Lets people sign in with Google to link their calendars.</small></div><div class="acts tight"><button class="pill" type="button" id="gappSet">Set up</button><button class="pill ib" type="button" id="gappDel" aria-label="Remove the Google app key" title="Remove" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg></button></div></div>
+     <h3>Google web app key</h3>
+     <div class="r" id="gwappRow"><div class="txt" id="gwappTxt">Not set up<small>Lets people sign in with Google to link Google Tasks.</small></div><div class="acts tight"><button class="pill" type="button" id="gwappSet">Set up</button><button class="pill ib" type="button" id="gwappDel" aria-label="Remove the Google web app key" title="Remove" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg></button></div></div>
      <h3>Microsoft app key</h3>
      <div class="r" id="mappRow"><div class="txt" id="mappTxt">Not set up<small>Lets people sign in with Microsoft to link calendars, To Do lists and OneNote.</small></div><div class="acts tight"><button class="pill" type="button" id="mappSet">Set up</button><button class="pill ib" type="button" id="mappDel" aria-label="Remove the Microsoft app key" title="Remove" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg></button></div></div>
      <h2 class="h2gap" id="wxT">Weather</h2>
@@ -406,6 +408,29 @@
  </form>
 </div>
 
+<div class="ov" id="gwappSheet" role="dialog" aria-modal="true" aria-labelledby="gwappT" hidden>
+ <form class="sheet gl wide" id="gwappForm" tabindex="-1">
+  <h2 id="gwappT">The home’s Google web app key</h2>
+  <p class="meta">Google lets Tasks be linked only through a sign-in in the browser, which needs a second key of the “Web application” type. It can live in the same Google Cloud project as the first. About 5 minutes, once.</p>
+  <ol class="steps">
+   <li>Open <a href="https://console.cloud.google.com/apis/library/tasks.googleapis.com" target="_blank" rel="noopener noreferrer">Google Cloud</a> in this home’s project and turn on the <b>Google Tasks API</b>.</li>
+   <li>In Credentials, Create credentials, OAuth client ID, pick <b>Web application</b>.</li>
+   <li>Under Authorized redirect URIs, add both of these exactly:<br><code class="num" id="gwBack">https://your-hub.your-tailnet.ts.net/oauth/google</code><br><code class="num">http://localhost/oauth/google</code></li>
+   <li>Create it, then copy the client ID and client secret here.</li>
+  </ol>
+  <p class="meta" id="gwBackNote">The first is this hub’s Tailscale address. Find it in the Tailscale admin console, or open Settings from it to see it filled in here.</p>
+  <label class="lbl" for="gwappId">Client ID</label>
+  <input class="f" id="gwappId" maxlength="250" autocomplete="off" spellcheck="false" placeholder="…apps.googleusercontent.com" required>
+  <label class="lbl" for="gwappSecret">Client secret</label>
+  <input class="f" id="gwappSecret" type="password" maxlength="250" autocomplete="off" spellcheck="false" placeholder="GOCSPX-…" required>
+  <p class="meta">Saved encrypted on the hub. It is never shown again; to change it, set it up again.</p>
+  <div class="acts">
+   <button class="pill solid" type="submit">Save</button>
+   <button class="pill" type="button" id="gwappCancel">Cancel</button>
+  </div>
+ </form>
+</div>
+
 <div class="ov" id="mappSheet" role="dialog" aria-modal="true" aria-labelledby="mappT" hidden>
  <form class="sheet gl wide" id="mappForm" tabindex="-1">
   <h2 id="mappT">The home’s Microsoft app key</h2>
@@ -446,12 +471,22 @@
    <p class="gcode num" id="gCode" aria-live="polite"></p>
    <p class="meta" id="gWait" role="status">Waiting for you to sign in…</p>
   </div>
+  <form id="gWebStep" hidden>
+   <p class="meta">Sign in with the Google account these lists belong to, and allow irori to see and change its tasks.</p>
+   <p><a class="pill solid" id="gWebGo" href="https://accounts.google.com/" target="_blank" rel="noopener noreferrer">Open Google sign-in</a></p>
+   <p class="meta">Google may warn that the app isn’t verified. It’s this home’s own app, so choose <b>Advanced</b>, then go on to it.</p>
+   <div id="gPaste" hidden>
+    <label class="lbl" for="gPasteIn">When you’ve allowed it, Google opens a page that won’t load. Copy that page’s address and paste it here.</label>
+    <input class="f" id="gPasteIn" maxlength="4096" autocomplete="off" spellcheck="false" placeholder="http://localhost/oauth/google?state=…">
+   </div>
+   <p class="meta" id="gWebWait" role="status">Waiting for you to sign in…</p>
+  </form>
   <form id="gStep2" hidden>
    <p class="meta" id="gWho"></p>
    <h3 id="gPickH">Calendars to show</h3>
    <div class="rows" id="gCals"></div>
   </form>
-  <div class="acts"><button class="pill solid" type="submit" form="gKeyStep" id="gKeyGo" hidden>Continue</button><button class="pill solid" type="submit" form="gStep2" id="gAdd" hidden>Add</button><button class="pill" type="button" id="gCancel">Cancel</button></div>
+  <div class="acts"><button class="pill solid" type="submit" form="gKeyStep" id="gKeyGo" hidden>Continue</button><button class="pill solid" type="submit" form="gWebStep" id="gPasteGo" hidden>Continue</button><button class="pill solid" type="submit" form="gStep2" id="gAdd" hidden>Add</button><button class="pill" type="button" id="gCancel">Cancel</button></div>
  </div>
 </div>
 

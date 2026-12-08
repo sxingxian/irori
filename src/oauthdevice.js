@@ -107,6 +107,20 @@ export function createDeviceSignIn(vault, p, { fetch = globalThis.fetch, now = (
     } catch (err) { f.error = err.code ?? `${p.name}_unreachable`; return { error: f.error }; }
   }
 
+  // Without an address of its own, the hub sends the person to localhost, a page that won't load; they paste
+  // its address here. It must be that page, for this sign-in.
+  async function paste(id, owner, address) {
+    const f = flows.get(id);
+    if (!f || f.owner !== owner || !f.state) return { error: 'flow_expired' };
+    if (!f.used) {
+      const u = typeof address === 'string' && address.length <= 4096 && URL.canParse(address.trim()) ? new URL(address.trim()) : null;
+      const back = new URL(f.redirectUri);
+      if (!u || u.origin !== back.origin || u.pathname !== back.pathname || u.searchParams.get('state') !== f.state) return { error: 'bad_address' };
+      await complete({ state: f.state, code: u.searchParams.get('code'), error: u.searchParams.get('error') });
+    }
+    return poll(id, owner);
+  }
+
   async function signedIn(f, data) {
     f.tokens = { refresh: data.refresh_token, access: data.access_token };
     f.email = emailOf(data.id_token, p.label);
@@ -169,7 +183,7 @@ export function createDeviceSignIn(vault, p, { fetch = globalThis.fetch, now = (
     try { await form(p.revokeUrl, { token: refresh }); } catch {}
   }
 
-  return { name: p.name, redirect: !!p.authUrl, setApp, appStatus, removeApp, start, poll, complete, take, events, write, revoke };
+  return { name: p.name, redirect: !!p.authUrl, setApp, appStatus, removeApp, start, poll, complete, paste, take, events, write, revoke };
 }
 
 // The email in the ID token, only to label the account. It came straight from the service over TLS.

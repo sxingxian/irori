@@ -317,6 +317,16 @@ test('linked lists: managed like linked calendars, and a to-do is changed at its
   assert.deepEqual((await get('/api/listlinks?owner=home', cookie)).ready, { microsoft: false, google: false, notion: true }, 'Notion needs no app key: each link brings its own');
   assert.equal((await call('POST', '/api/listlinks/microsoft/start', { owner: 'home' }, cookie)).error, 'no_app_key');
   assert.equal((await call('POST', '/api/listlinks/google/start', { owner: 'home' }, cookie)).error, 'no_app_key', 'Google Tasks needs the home’s web app key');
+  assert.equal((await call('PUT', '/api/apps/google_web', { clientId: '1234567890-abc.apps.googleusercontent.com', clientSecret: 'GOCSPX-abcdefghijkl' }, cookie)).saved, true);
+  const g = await call('POST', '/api/listlinks/google/start', { owner: 'home' }, cookie);
+  assert.equal(new URL(g.authUrl).searchParams.get('redirect_uri'), 'http://localhost/oauth/google', 'no Tailscale address here, so the way back is pasted');
+  assert.equal(g.paste, true);
+  assert.equal((await call('POST', '/api/listlinks/google/paste', { owner: 'home', flowId: g.flowId, address: 'http://localhost/oauth/google?state=wrong&code=c' }, cookie)).error, 'bad_address');
+  assert.equal((await call('POST', '/api/listlinks/microsoft/paste', { owner: 'home', flowId: 'x' }, cookie)).status, 404, 'only browser sign-ins take a pasted address');
+  const back = await fetch(`${base}/oauth/google?state=${'x'.repeat(43)}&code=c`);
+  assert.equal(back.status, 400, 'an unknown sign-in finishes nothing');
+  assert.match(await back.text(), /didn’t finish/);
+  await call('DELETE', '/api/apps/google_web', {}, cookie);
   assert.equal((await call('POST', '/api/listlinks', { owner: 'home', name: 'x', url: 'https://example.com/a.ics' }, cookie)).status, 404, 'no ICS for lists');
   assert.equal((await call('POST', '/api/listlinks/notion/start', { owner: 'home', token: 'not-a-key' }, cookie)).error, 'bad_notion_key', 'checked before anything is sent to Notion');
   assert.deepEqual((await get('/api/notelinks?owner=home', cookie)).ready, { microsoft: false, notion: true });
