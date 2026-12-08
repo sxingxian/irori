@@ -9,7 +9,7 @@ const PAGE = 8;
 const MERGE_MS = 3600_000;
 const AUDIENCES = ['everyone', 'adults', 'admins', 'member'];
 const listeners = new Set(); // screens waiting to hear that something changed (they then ask what)
-const sinks = new WeakMap(); // per home: channels that leave the house (email), told of new notices, not repeats
+const sinks = new WeakMap(); // per home: channels that leave the house (email, Telegram), told of new notices, not repeats
 
 export function onNotice(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 export function addSink(db, fn) {
@@ -39,6 +39,34 @@ export function notify(db, { kind, title, body = '', level = 'info', to = 'every
   }
   for (const fn of listeners) { try { fn(); } catch {} }
   return id;
+}
+
+// The members a notice is for, for channels that leave the house. `having` picks those who use the channel.
+export function recipients(db, n, having) {
+  const where = n.audience === 'member' ? 'id = ?' : n.audience === 'admins' ? "role = 'admin'" : n.audience === 'adults' ? "role IN ('admin', 'adult')" : '1';
+  return db.prepare(`SELECT * FROM members WHERE ${having} AND ${where}`).all(...(n.audience === 'member' ? [n.memberId] : []));
+}
+
+// One message at a time, and at most `perHour` an hour leave the hub, so nothing can turn the home into
+// a spam source. record(null) after a send, record(code) after a failure or when the cap is hit.
+export function outbox(send, record, { now = () => Date.now(), perHour = 30, max = 100 } = {}) {
+  const sent = [], queue = [];
+  let busy = false;
+  const codeOf = (err) => (/^[a-z_]+$/.test(err?.code ?? '') ? err.code : 'send_failed');
+  async function drain() {
+    if (busy) return;
+    busy = true;
+    try {
+      while (queue.length) {
+        while (sent.length && sent[0] < now() - 3600_000) sent.shift();
+        if (sent.length >= perHour) { queue.length = 0; record('too_many'); break; }
+        const job = queue.shift();
+        sent.push(now());
+        try { await send(job); record(null); } catch (err) { record(codeOf(err)); }
+      }
+    } finally { busy = false; }
+  }
+  return { push(job) { if (queue.length < max) queue.push(job); }, drain, idle: () => !busy && !queue.length };
 }
 
 // What a profile may see, as SQL, and who reads for it: the Household screen reads as one.
