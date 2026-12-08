@@ -2,6 +2,7 @@
 // The hub decides every permission; this page only shows what the hub allows.
 import { showLinks, closeLinkSheet, showAppKeys } from './links.js';
 import { contactHtml, loadNotify, saveContact, startNotifySettings } from './notifyset.js';
+import { pushOff, pushOn, pushState } from './push.js';
 import { $, api, esc, pad, toast, wrongPin, MESSAGES, askPin, askNewPin, makePasskey, getPasskey, passkeysWork, setPasskeysHere, passkeysHere, drawPager, showHomeName } from './ui.js';
 
 const ROLE = { admin: 'Admin', adult: 'Adult', child: 'Child' };
@@ -60,6 +61,36 @@ function renderProfiles() {
   const keys = own ? me.myPasskeys ?? [] : [];
   $('#prKeys').innerHTML = keys.length ? `<h3>Your passkeys</h3><div class="pps">${keys.map((k) =>
     `<div class="r"><div class="txt">Passkey added ${esc(dayFmt.format(k.createdAt))}<small>${k.lastUsed ? `Last used ${esc(dayFmt.format(k.lastUsed))}` : 'Not used yet'}</small></div><button class="pill" type="button" data-rmkey="${esc(k.id)}" aria-label="Remove this passkey">Remove</button></div>`).join('')}</div>` : '';
+  renderPush();
+}
+
+/* ---------- Phone notifications on this device, from the person's own menu */
+
+const PUSH_NOTE = {
+  insecure: 'Phone notifications work on the hub’s Tailscale name (https), not on an IP address.',
+  install: 'On iPhone and iPad, add irori to your Home Screen first (Share, Add to Home Screen), then turn this on from there.',
+  unsupported: 'This browser can’t show phone notifications.',
+  denied: 'Notifications are blocked for this site. Allow them in the browser’s settings, then come back.',
+  error: 'The hub couldn’t answer. Try again.',
+  off: 'Get your notices on this device, even when the app is closed.',
+};
+async function renderPush() {
+  const box = $('#prPush');
+  if (me.profile.kind !== 'member') { box.innerHTML = ''; return; }
+  const s = await pushState();
+  const act = s.state === 'on' ? '<button class="pill" type="button" data-push="off">Turn off</button>' : s.state === 'off' ? '<button class="pill" type="button" data-push="on">Turn on</button>' : '';
+  box.innerHTML = `<h3>Phone notifications</h3><div class="r"><div class="txt">This device<small>${esc(s.state === 'on' ? `On, for ${s.for}. Quiet hours apply.` : PUSH_NOTE[s.state])}</small></div>${act}</div>`;
+}
+async function pushAction(act) {
+  if (act === 'on') {
+    const r = await pushOn().catch(() => ({ error: 'push_failed' }));
+    if (r.error) toast(r.error === 'push_denied' ? 'Notifications weren’t allowed on this device.' : 'That did not work. Try again.');
+    else toast('Phone notifications are on for this device.');
+  } else {
+    await pushOff().catch(() => {});
+    toast('Phone notifications are off for this device.');
+  }
+  renderPush();
 }
 
 function openProfiles() {
@@ -355,6 +386,7 @@ export function startPeople(first, changed) {
   $('#prClose').addEventListener('click', closeProfiles);
   $('#prList').addEventListener('click', (e) => { const k = e.target.closest('[data-to]')?.dataset.to; if (k) switchTo(k); });
   $('#prPin').addEventListener('click', changeOwnPin);
+  $('#prPush').addEventListener('click', (e) => { const a = e.target.closest('[data-push]')?.dataset.push; if (a) pushAction(a); });
   $('#prKey').addEventListener('click', addPasskey);
   $('#prKeys').addEventListener('click', async (e) => {
     const id = e.target.closest('[data-rmkey]')?.dataset.rmkey;

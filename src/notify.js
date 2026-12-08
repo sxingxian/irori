@@ -12,7 +12,7 @@ const PAGE = 8;
 const MERGE_MS = 3600_000;
 const AUDIENCES = ['everyone', 'adults', 'admins', 'member'];
 const listeners = new Set(); // screens waiting to hear that something changed (they then ask what)
-const sinks = new WeakMap(); // per home: channels that leave the house (email, Telegram), told of new notices, not repeats
+const sinks = new WeakMap(); // per home: channels that leave the hub (email, Telegram, phones), told of new notices, not repeats
 
 export function onNotice(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 export function addSink(db, fn) {
@@ -78,11 +78,14 @@ export function saveRules(db, body = {}) {
 // Whether a channel that leaves the house may carry this notice now. Quiet hours hold back all but
 // critical kinds; the notice is still in the app.
 export function allowed(db, n, channel, now = Date.now(), tz = HOME_TZ) {
-  const r = rules(db), k = r.kinds.find((x) => x.kind === n.kind);
-  if (k && !k[channel]) return false;
-  if (!r.quiet.on || k?.critical) return true;
-  const t = homeClock(now, tz).time, { from, to } = r.quiet;
-  return !(from < to ? t >= from && t < to : t >= from || t < to);
+  const k = rules(db).kinds.find((x) => x.kind === n.kind);
+  return !(k && !k[channel]) && !quietNow(db, n, now, tz);
+}
+export function quietNow(db, n, now = Date.now(), tz = HOME_TZ) {
+  const { quiet } = rules(db);
+  if (!quiet.on || KINDS[n.kind]?.critical) return false;
+  const t = homeClock(now, tz).time, { from, to } = quiet;
+  return from < to ? t >= from && t < to : t >= from || t < to;
 }
 
 // The members a notice is for, for channels that leave the house. `having` picks those who use the channel.

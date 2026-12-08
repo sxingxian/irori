@@ -217,7 +217,7 @@
      <div class="set2">
       <div>
        <h2>Channels</h2>
-       <div class="r"><div class="txt">In the app<small>The Alerts bell on every screen.</small></div><span class="tag">Always on</span></div>
+       <div class="r"><div class="txt">In the app<small>The Alerts bell on every screen, and phone notifications where each person turns them on.</small></div><span class="tag">Always on</span></div>
        <p class="meta">Who gets email and Telegram is set per person in Members.</p>
       </div>
       <div>
@@ -266,7 +266,7 @@
       <form id="ruleForm">
        <div class="rows h2gap" id="ruleList"></div>
        <h3>Quiet hours</h3>
-       <div class="r"><div class="txt">Quiet hours<small>Email and Telegram stay silent. Notices still show in Alerts.</small></div><button class="switch" type="button" role="switch" aria-checked="false" aria-label="Quiet hours" id="quietOn"></button></div>
+       <div class="r"><div class="txt">Quiet hours<small>Email, Telegram and phones stay silent. Notices still show in Alerts.</small></div><button class="switch" type="button" role="switch" aria-checked="false" aria-label="Quiet hours" id="quietOn"></button></div>
        <div class="times">
         <div><label class="lbl" for="quietFrom">From</label><input class="f num" id="quietFrom" type="time" required></div>
         <div><label class="lbl" for="quietTo">Until</label><input class="f num" id="quietTo" type="time" required></div>
@@ -361,6 +361,7 @@
   <p class="meta">It goes back to Household after two minutes without a touch.</p>
   <div class="pps" id="prList"></div>
   <div id="prKeys"></div>
+  <div id="prPush" aria-live="polite"></div>
   <div class="acts">
    <button class="pill" type="button" id="prPin" hidden>Change my PIN</button>
    <button class="pill" type="button" id="prKey" hidden>Add a passkey</button>

@@ -419,7 +419,7 @@ test('email settings are for admins, and the password never comes back', async (
   const sam = got.contacts[1];
   assert.equal((await call('PUT', `/api/members/${sam.id}/contact`, { email: 'nope', notifyEmail: true }, cookie)).error, 'bad_email');
   const c = await call('PUT', `/api/members/${sam.id}/contact`, { email: 'sam@example.com', notifyEmail: true }, cookie);
-  assert.deepEqual(c.contacts.find((x) => x.id === sam.id), { id: sam.id, email: 'sam@example.com', notifyEmail: true, telegram: null });
+  assert.deepEqual(c.contacts.find((x) => x.id === sam.id), { id: sam.id, email: 'sam@example.com', notifyEmail: true, telegram: null, phones: 0 });
   assert.equal((await call('POST', `/api/members/${sam.id}/telegram`, {}, cookie)).error, 'telegram_not_set_up');
   assert.equal((await call('PUT', '/api/notify/telegram', { token: 'nope', on: true }, cookie)).error, 'telegram_bad_token');
   assert.equal((await call('PUT', '/api/notify/rules', { quiet: { on: true, from: '9pm', to: '07:00' } }, cookie)).error, 'bad_quiet_hours');
@@ -428,6 +428,11 @@ test('email settings are for admins, and the password never comes back', async (
   assert.ok(!(await get('/api/me', cookie)).members.some((m) => 'email' in m), 'addresses stay off the member list');
   await call('POST', '/api/profile', { to: 'household' }, cookie);
   assert.equal((await get('/api/notify', cookie)).error, 'admin_required');
+  assert.equal((await call('PUT', '/api/push', { endpoint: 'https://fcm.googleapis.com/fcm/send/x', keys: {} }, cookie)).error, 'member_only', 'the shared screen can’t take phone notifications');
+  assert.equal((await call('POST', '/api/push/check', {}, cookie)).for, null);
+  await call('POST', '/api/profile', { to: got.contacts[0].id, pin: '4719' }, cookie);
+  assert.equal((await call('PUT', '/api/push', { endpoint: 'https://192.168.1.10/steal', keys: {} }, cookie)).error, 'push_bad_service');
+  await call('POST', '/api/profile', { to: 'household' }, cookie);
   assert.equal((await call('POST', `/api/members/${sam.id}/telegram`, {}, cookie)).error, 'admin_required');
 });
 

@@ -68,11 +68,11 @@ export function createEmail(db, vault, { send = sendMail, now = () => Date.now()
   return { status, save, test, removePassword: () => vault.remove(PASSWORD), idle: out.idle };
 }
 
-// How each member gets notices outside the house: address, email on, and the linked Telegram's name
-// (never its chat number). Admins only.
+// How each member gets notices outside the house: address, email on, the linked Telegram's name (never
+// its chat number) and how many devices get phone notifications. Admins only.
 export function contacts(db) {
-  return db.prepare('SELECT id, email, notify_email, telegram_chat, telegram_name FROM members ORDER BY id').all()
-    .map((m) => ({ id: m.id, email: m.email ?? '', notifyEmail: !!m.notify_email, telegram: m.telegram_chat ? m.telegram_name || 'Linked' : null }));
+  return db.prepare('SELECT id, email, notify_email, telegram_chat, telegram_name, (SELECT COUNT(*) FROM push_subs p WHERE p.member_id = members.id) AS phones FROM members ORDER BY id').all()
+    .map((m) => ({ id: m.id, email: m.email ?? '', notifyEmail: !!m.notify_email, telegram: m.telegram_chat ? m.telegram_name || 'Linked' : null, phones: m.phones }));
 }
 export function setContact(db, id, { email, notifyEmail }) {
   const m = db.prepare('SELECT id FROM members WHERE id = ?').get(id);
