@@ -1,6 +1,7 @@
 // Who is using this screen, the admin gate on Settings, and Settings, Members.
 // The hub decides every permission; this page only shows what the hub allows.
 import { showLinks, closeLinkSheet, showAppKeys } from './links.js';
+import { contactHtml, loadNotify, saveContact, startNotifySettings } from './notifyset.js';
 import { $, api, esc, pad, toast, wrongPin, MESSAGES, askPin, askNewPin, makePasskey, getPasskey, passkeysWork, setPasskeysHere, passkeysHere, drawPager, showHomeName } from './ui.js';
 
 const ROLE = { admin: 'Admin', adult: 'Adult', child: 'Child' };
@@ -159,6 +160,7 @@ function renderSettings() {
   for (const b of document.querySelectorAll('#stabs [data-st]')) b.setAttribute('aria-pressed', b.dataset.st === stab);
   for (const p of document.querySelectorAll('#setOpen [data-panel]')) p.hidden = p.dataset.panel !== stab;
   renderMembers();
+  if (stab === 'members' || stab === 'notif') loadNotify(refresh);
   if (stab === 'security') { loadAudit(); loadScreens(); }
   if (stab === 'ints') showAppKeys();
   if (stab === 'ints') showLinks({ box: $('#adminLinks'), owner: 'home', members: me.members, onRefused: (r) => r.error === 'admin_required' && refresh() });
@@ -261,6 +263,7 @@ function renderMembers() {
    <div class="r"><div class="txt">${esc(pinStatus(m))}<small>${m.role === 'child' ? 'No PIN needed.' : 'They type it themselves on this screen. Clearing it signs out the screens it signed in.'}</small></div>${pinActs ? `<div class="acts tight">${pinActs}</div>` : ''}</div>
    ${m.role === 'child' ? '' : `<h3>Passkeys</h3>
    <div class="r"><div class="txt">${m.passkeys ? `${m.passkeys} passkey${m.passkeys === 1 ? '' : 's'}` : 'None yet'}<small>${m.passkeys ? 'Lost a phone? Remove them all; it also signs out the screens they signed in.' : 'They add their own from their name in the menu, on the hub’s Tailscale name.'}</small></div>${m.passkeys ? '<div class="acts tight"><button class="pill" type="button" data-m="dropKeys">Remove all</button></div>' : ''}</div>`}
+   ${contactHtml(m.id)}
    <div class="acts">
     <button class="pill solid" type="button" data-m="save">Save</button>
     ${m.role !== 'admin' ? `<button class="pill" type="button" data-m="remove">Remove ${esc(m.name)}</button>` : ''}
@@ -274,6 +277,7 @@ async function memberAction(act) {
   if (act === 'save') {
     const role = $('#mRole [aria-pressed=true]')?.dataset.role ?? m.role;
     if (role === 'child' && m.role !== 'child' && m.pin === 'set') toast(`${m.name}’s PIN will be cleared. Children switch with a tap.`);
+    if (!await saveContact(m.id)) return;
     r = await adminCall('PATCH', `/api/members/${m.id}`, { name: $('#mName').value, role });
     if (r.status === 200) toast('Saved.');
   } else if (act === 'remove') {
@@ -362,6 +366,7 @@ export function startPeople(first, changed) {
     toast('Passkey removed. Also delete it from your phone or password manager.');
   });
 
+  startNotifySettings();
   $('#setUnlock').addEventListener('click', unlock);
   $('#selfUnlock').addEventListener('click', unlockSelf);
   $('#selfDone').addEventListener('click', async () => { await api('DELETE', '/api/self'); location.hash = '#now'; await refresh(); });

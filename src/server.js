@@ -1,3 +1,4 @@
+import { contacts, createEmail, setContact } from './email.js';
 import { markRead, noticesFor, notify, onNotice, unreadFor } from './notify.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -130,11 +131,12 @@ async function signedInPage(res, provider, q) {
 
 const MAX_STREAMS = 50; // open notice streams across all screens
 
-export function createHub({ db, weather, vault, links = createLinks(db, vault), listLinks = createListLinks(db, vault), noteLinks = createNoteLinks(db, vault), publicDir, allowedHosts = [] }) {
+export function createHub({ db, weather, vault, links = createLinks(db, vault), listLinks = createListLinks(db, vault), noteLinks = createNoteLinks(db, vault), email, publicDir, allowedHosts = [] }) {
   publicDir = resolve(publicDir);
   const passkeys = createPasskeys(db);
   const homeName = () => getSetting(db, 'home_name') ?? 'irori';
   const streams = new Set();
+  email ??= createEmail(db, vault, { homeName });
 
   async function api(req, res, path, query) {
     const token = readCookie(req);
@@ -559,6 +561,30 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       if (error) return send(res, 422, { error });
       audit(db, by, `Added ${member.name} as ${ROLE_WORD[member.role]}`);
       return send(res, 201, { member, members: listMembers(db) });
+    }
+
+    // Notices by email: the home's mail server, a test to yourself, and each member's address.
+    if (route === 'GET /api/notify') return send(res, 200, { email: email.status(), contacts: contacts(db) });
+    if (route === 'PUT /api/notify/email') {
+      const problem = email.save(await readJson(req));
+      if (problem) return send(res, problem === 'vault_locked' ? 503 : 422, { error: problem });
+      audit(db, by, `Changed the email settings${email.status().on ? '' : ' (email off)'}`);
+      return send(res, 200, { email: email.status() });
+    }
+    if (route === 'POST /api/notify/email/test') {
+      const r = await email.test(db.prepare('SELECT email FROM members WHERE id = ?').get(who.admin.id)?.email);
+      if (!r.error) audit(db, by, 'Sent a test email to themselves');
+      return send(res, r.error ? 422 : 200, r.error ? { error: r.error, email: email.status() } : { email: email.status() });
+    }
+    const contact = path.match(/^\/api\/members\/(\d{1,9})\/contact$/);
+    if (contact && req.method === 'PUT') {
+      const target = getMember(db, Number(contact[1]));
+      if (!target) return send(res, 404, { error: 'not_found' });
+      const body = await readJson(req);
+      const problem = setContact(db, target.id, body);
+      if (problem) return send(res, problem === 'not_found' ? 404 : 422, { error: problem });
+      audit(db, by, `Changed ${target.name}’s email for notices`);
+      return send(res, 200, { contacts: contacts(db) });
     }
 
     const m = path.match(/^\/api\/members\/(\d{1,9})(?:(\/pin)|(\/passkeys))?$/);

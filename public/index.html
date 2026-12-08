@@ -168,6 +168,7 @@
     <div class="tabs stabs" role="group" aria-label="Settings sections" id="stabs">
      <button class="pill" type="button" data-st="members">Members</button>
      <button class="pill" type="button" data-st="ints">Integrations</button>
+     <button class="pill" type="button" data-st="notif">Notifications</button>
      <button class="pill" type="button" data-st="display">Display</button>
      <button class="pill" type="button" data-st="security">Security</button>
     </div>
@@ -209,6 +210,37 @@
      <div class="tabs" role="group" aria-label="Units" id="wxUnits">
       <button class="pill" type="button" data-u="C">°C</button>
       <button class="pill" type="button" data-u="F">°F</button>
+     </div>
+    </section>
+
+    <section class="gl pad st" data-panel="notif" aria-label="Notifications">
+     <div class="set2">
+      <div>
+       <h2>Channels</h2>
+       <div class="r"><div class="txt">In the app<small>The Alerts bell on every screen.</small></div><span class="tag">Always on</span></div>
+       <p class="meta">Who gets email is set per person in Members.</p>
+      </div>
+      <form id="mailForm" autocomplete="off">
+       <h2>Email</h2>
+       <p class="meta">Sent through your own mail provider, over an encrypted connection only. With Gmail or Outlook, use an app password, not your normal one.</p>
+       <div class="r"><div class="txt">Send notices by email<small>Off keeps the settings but sends nothing.</small></div><button class="switch" type="button" role="switch" aria-checked="false" aria-label="Send notices by email" id="mailOn"></button></div>
+       <div class="hostport">
+        <div><label class="lbl" for="mailHost">Server</label><input class="f" id="mailHost" maxlength="253" spellcheck="false" placeholder="smtp.gmail.com" required></div>
+        <div><label class="lbl" for="mailPort">Port</label><input class="f num" id="mailPort" type="number" min="1" max="65535" required></div>
+       </div>
+       <label class="lbl" for="mailUser">User name</label>
+       <input class="f" id="mailUser" maxlength="200" spellcheck="false" autocomplete="off">
+       <label class="lbl" for="mailPass">Password</label>
+       <input class="f" id="mailPass" type="password" maxlength="500" autocomplete="new-password" spellcheck="false" aria-describedby="mailPassNote">
+       <p class="meta" id="mailPassNote">Leave it empty to keep the saved one. It is stored encrypted and never shown again.</p>
+       <label class="lbl" for="mailFrom">From address</label>
+       <input class="f" id="mailFrom" type="email" maxlength="200" spellcheck="false" placeholder="you@example.com" required>
+       <div class="acts">
+        <button class="pill solid" type="submit">Save</button>
+        <button class="pill" type="button" id="mailTest">Send a test</button>
+       </div>
+       <p class="meta" id="mailState" aria-live="polite"></p>
+      </form>
      </div>
     </section>
 
