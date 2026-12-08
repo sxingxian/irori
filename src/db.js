@@ -163,6 +163,26 @@ const MIGRATIONS = [
    ALTER TABLE notes ADD COLUMN remote_id TEXT;
    ALTER TABLE notes ADD COLUMN remote_at INTEGER;
    ALTER TABLE notes ADD COLUMN cut INTEGER NOT NULL DEFAULT 0 CHECK (cut IN (0, 1));`,
+  // 15: notices on the hub's screens (notify.js). reader is 'h' for the Household screen or 'm<id>' for a member.
+  `CREATE TABLE notices (
+     id INTEGER PRIMARY KEY,
+     at INTEGER NOT NULL,
+     kind TEXT NOT NULL,
+     level TEXT NOT NULL CHECK (level IN ('info', 'alert')),
+     title TEXT NOT NULL,
+     body TEXT NOT NULL,
+     audience TEXT NOT NULL CHECK (audience IN ('everyone', 'adults', 'admins', 'member')),
+     member_id INTEGER REFERENCES members(id) ON DELETE CASCADE,
+     key TEXT,
+     count INTEGER NOT NULL DEFAULT 1
+   ) STRICT;
+   CREATE INDEX notices_at ON notices (at);
+   CREATE INDEX notices_key ON notices (key) WHERE key IS NOT NULL;
+   CREATE TABLE notice_reads (
+     notice_id INTEGER NOT NULL REFERENCES notices(id) ON DELETE CASCADE,
+     reader TEXT NOT NULL,
+     PRIMARY KEY (notice_id, reader)
+   ) STRICT;`,
 ];
 
 export function openDb(file) {

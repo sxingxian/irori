@@ -25,6 +25,7 @@
    <a href="#notes" data-view="notes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20c3-1 4-5 7-5s2 4 5 4 4-3 4-3"/><path d="M14 4l5 5-8 8H6v-5z"/></svg>Notes</a>
    <a href="#settings" data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></svg>Settings</a>
   </nav>
+  <button class="bell" id="bell" type="button" aria-haspopup="dialog" aria-label="Notifications" hidden><span class="bi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg><i class="num" id="bellNum" hidden></i></span>Alerts</button>
   <button class="prof" id="prof" type="button" aria-haspopup="dialog"><span class="av" id="profAv" aria-hidden="true"></span><span id="profName">Household</span></button>
  </aside>
 
@@ -278,6 +279,15 @@
   </div>
   <button class="pill" type="button" id="pinKey" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="12" r="3.5"/><path d="M11.5 12H21M18 12v3M15 12v2"/></svg>Use a passkey</button>
   <button class="pill" type="button" id="pinCancel">Cancel</button>
+ </div>
+</div>
+
+<div class="ov" id="inbox" role="dialog" aria-modal="true" aria-labelledby="inT" hidden>
+ <div class="sheet gl wide" tabindex="-1">
+  <div class="cardh"><h2 id="inT">Notifications</h2><button class="pill ib" type="button" id="inClose" aria-label="Close" title="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <p class="meta">For whoever is using this screen. The Household screen shows only what’s for everyone.</p>
+  <div class="rows" id="inList" aria-live="polite"></div>
+  <nav class="pager" id="inPager" aria-label="Notification pages"></nav>
  </div>
 </div>
 

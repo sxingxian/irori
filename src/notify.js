@@ -1,0 +1,85 @@
+// Notices on the hub's own screens: the one channel that never leaves the house. Each notice goes to an
+// audience: everyone at home (never guests), adults (admins too), admins, or one member. A screen sees
+// what the person using it may see, and the Household screen only what's for everyone, so a private
+// notice never shows on the shared screen. The same thing again within an hour becomes one notice with a
+// count, so a flapping sensor can't fill the list.
+const KEEP_MS = 30 * 24 * 3600_000;
+const MAX = 500;
+const PAGE = 8;
+const MERGE_MS = 3600_000;
+const AUDIENCES = ['everyone', 'adults', 'admins', 'member'];
+const listeners = new Set(); // screens waiting to hear that something changed (they then ask what)
+
+export function onNotice(fn) { listeners.add(fn); return () => listeners.delete(fn); }
+
+const clip = (s, n) => String(s ?? '').replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, ' ').trim().slice(0, n);
+
+// key names "the same thing", so a repeat is merged rather than added.
+export function notify(db, { kind, title, body = '', level = 'info', to = 'everyone', memberId = null, key = null }, now = Date.now()) {
+  if (!AUDIENCES.includes(to) || (to === 'member') !== Number.isSafeInteger(memberId)) throw new Error('bad audience');
+  const k = key ? clip(key, 200) : null;
+  const same = k && db.prepare('SELECT id FROM notices WHERE key = ? AND audience = ? AND member_id IS ? AND at > ? ORDER BY id DESC LIMIT 1').get(k, to, memberId, now - MERGE_MS);
+  let id;
+  if (same) {
+    id = same.id;
+    db.prepare('UPDATE notices SET at = ?, title = ?, body = ?, count = count + 1 WHERE id = ?').run(now, clip(title, 120), clip(body, 300), id);
+    db.prepare('DELETE FROM notice_reads WHERE notice_id = ?').run(id); // unread again
+  } else {
+    id = Number(db.prepare('INSERT INTO notices (at, kind, level, title, body, audience, member_id, key) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(now, clip(kind, 40), level === 'alert' ? 'alert' : 'info', clip(title, 120), clip(body, 300), to, memberId, k).lastInsertRowid);
+    db.prepare('DELETE FROM notices WHERE at < ? OR id <= ?').run(now - KEEP_MS, id - MAX);
+  }
+  for (const fn of listeners) { try { fn(); } catch {} }
+  return id;
+}
+
+// What a profile may see, as SQL, and who reads for it: the Household screen reads as one.
+function scope(profile) {
+  if (profile.kind === 'member') {
+    const roles = profile.role === 'admin' ? "'everyone', 'adults', 'admins'" : profile.role === 'adult' ? "'everyone', 'adults'" : "'everyone'";
+    return { where: `(n.audience IN (${roles}) OR (n.audience = 'member' AND n.member_id = ?))`, args: [profile.id], reader: `m${profile.id}` };
+  }
+  if (profile.kind === 'household') return { where: "n.audience = 'everyone'", args: [], reader: 'h' };
+  return null; // guests see none
+}
+
+export function noticesFor(db, profile, page = 0) {
+  const s = scope(profile);
+  if (!s) return { notices: [], unread: 0, page: 0, size: PAGE, total: 0 };
+  const total = db.prepare(`SELECT COUNT(*) AS n FROM notices n WHERE ${s.where}`).get(...s.args).n;
+  const last = Math.max(0, Math.ceil(total / PAGE) - 1);
+  const p = Number.isSafeInteger(page) && page > 0 ? Math.min(page, last) : 0;
+  const rows = db.prepare(`SELECT n.id, n.at, n.kind, n.level, n.title, n.body, n.count, EXISTS (SELECT 1 FROM notice_reads r WHERE r.notice_id = n.id AND r.reader = ?) AS read
+                           FROM notices n WHERE ${s.where} ORDER BY n.at DESC, n.id DESC LIMIT ? OFFSET ?`).all(s.reader, ...s.args, PAGE, p * PAGE);
+  return { notices: rows.map((n) => ({ ...n, read: !!n.read })), unread: unreadFor(db, profile), page: p, size: PAGE, total };
+}
+
+export function unreadFor(db, profile) {
+  const s = scope(profile);
+  if (!s) return 0;
+  return db.prepare(`SELECT COUNT(*) AS n FROM notices n WHERE ${s.where} AND NOT EXISTS (SELECT 1 FROM notice_reads r WHERE r.notice_id = n.id AND r.reader = ?)`).get(...s.args, s.reader).n;
+}
+
+// Marks the notices this profile was shown as read; ids it may not see are ignored.
+export function markRead(db, profile, ids) {
+  const s = scope(profile);
+  if (!s || !Array.isArray(ids)) return 0;
+  const add = db.prepare(`INSERT OR IGNORE INTO notice_reads (notice_id, reader) SELECT n.id, ? FROM notices n WHERE n.id = ? AND ${s.where}`);
+  let n = 0;
+  for (const id of ids.slice(0, PAGE * 2)) if (Number.isSafeInteger(id)) n += Number(add.run(s.reader, id, ...s.args).changes);
+  return n;
+}
+
+// A linked calendar, list or section that stopped syncing for a reason a person must fix. Told once,
+// when it starts: the household's to admins, a member's to that member.
+const NEEDS_A_PERSON = { signin_expired: 'The sign-in expired', bad_app_key: 'The home’s app key was refused', no_app_key: 'The home’s app key was removed' };
+export function syncFailed(db, table, row, code) {
+  db.prepare(`UPDATE ${table} SET sync_error = ? WHERE id = ?`).run(code, row.id);
+  if (row.sync_error === code || !NEEDS_A_PERSON[code]) return;
+  const mine = row.owner_id !== null;
+  notify(db, {
+    kind: 'sync', title: `${clip(row.name, 40) || 'A linked account'} stopped syncing`,
+    body: `${NEEDS_A_PERSON[code]}. ${mine ? 'Sign in again from your own accounts in Settings.' : 'An admin can sign in again in Settings, Integrations.'}`,
+    to: mine ? 'member' : 'admins', memberId: mine ? row.owner_id : null, key: `sync:${table}:${row.id}:${code}`,
+  });
+}

@@ -10,6 +10,8 @@
 //   insert(db, owner, name, t, accountId, remoteId) -> id   makes one collection
 //   known(db, id) -> anything the provider needs to fetch less (passed as its span)
 //   store(db, id, items, t)   keeps the fetched items, inside a transaction
+import { syncFailed } from './notify.js';
+
 export const clean = (v) => String(v ?? '').replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, ' ').replace(/\s+/g, ' ').trim();
 const KNOWN = ['signin_expired', 'bad_app_key', 'no_app_key', 'vault_locked'];
 
@@ -89,7 +91,7 @@ export function createLinked(db, vault, kind, { tz, now, providers }) {
     const c = withAccount(id);
     if (!c) return { error: 'not_found' };
     const service = serviceOf(c.provider);
-    const failed = (code) => { db.prepare(`UPDATE ${table} SET sync_error = ? WHERE id = ?`).run(code, id); return { error: code }; };
+    const failed = (code) => { syncFailed(db, table, c, code); return { error: code }; };
     if (vault.locked) return failed('vault_locked');
     const refresh = vault.get(token(c.account_id));
     if (!refresh) return failed('signin_expired');

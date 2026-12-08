@@ -183,6 +183,25 @@ test('the audit log records what people did, and only admins can read it', async
   assert.equal(page.entries[0].what, 'Opened admin settings');
 });
 
+test('a lockout tells the admins, on their own screens only', async () => {
+  const cookie = adminCookie;
+  await call('POST', '/api/profile', { to: 'household' }, cookie);
+  const home = await get('/api/notices', cookie);
+  assert.ok(!home.notices.some((n) => n.kind === 'lockout'), 'the shared screen never shows admin notices');
+  const admin = db.prepare("SELECT id FROM members WHERE role = 'admin'").get().id;
+  await call('POST', '/api/profile', { to: admin, pin: '4719' }, cookie);
+  const mine = await get('/api/notices', cookie);
+  const n = mine.notices.find((x) => x.kind === 'lockout');
+  assert.equal(n.level, 'alert');
+  assert.equal(n.read, false);
+  assert.equal((await call('POST', '/api/notices/read', { ids: [n.id] }, cookie)).unread, mine.unread - 1);
+  const live = await fetch(`${base}/api/notices/live`, { headers: { cookie } });
+  assert.equal(live.headers.get('content-type'), 'text/event-stream');
+  await live.body.cancel();
+  assert.equal((await fetch(`${base}/api/notices/live`)).status, 401, 'a stream needs a signed-in screen');
+  await call('POST', '/api/profile', { to: 'household' }, cookie);
+});
+
 test('admins see every signed-in screen, sign one out, and pair the kiosk', async () => {
   const cookie = adminCookie;
   await call('POST', '/api/admin', { pin: '4719' }, cookie);
