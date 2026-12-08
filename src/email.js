@@ -1,22 +1,16 @@
 // Notices by email, through the home's own mail provider. Admins set the server once in Settings,
 // Notifications; each member's address and whether they want email are set in Settings, Members.
 // Addresses are for admins only: they never go to the screens that list members.
-// Only new notices are emailed, never repeats, and at most 30 an hour leave the hub, so nothing can
-// turn the home into a spam source.
+// Only new notices are emailed, never repeats, and at most 30 an hour (notify.js outbox).
 import { getSetting, setSetting } from './db.js';
-import { addSink } from './notify.js';
+import { addSink, outbox, recipients } from './notify.js';
 import { EMAIL, HOST, sendMail } from './smtp.js';
 
 const PASSWORD = 'smtp_password';
-const PER_HOUR = 30;
-const QUEUE = 100;
 
 export function createEmail(db, vault, { send = sendMail, now = () => Date.now(), homeName = () => 'irori' } = {}) {
   const config = () => JSON.parse(getSetting(db, 'smtp') ?? '{"on":false}');
   const lastRun = () => JSON.parse(getSetting(db, 'smtp_status') ?? '{}');
-  const sent = []; // times of recent sends, for the hourly cap
-  const queue = [];
-  let busy = false;
 
   function status() {
     const c = config(), s = lastRun(), k = vault.peek(PASSWORD);
@@ -62,41 +56,23 @@ export function createEmail(db, vault, { send = sendMail, now = () => Date.now()
     }
   }
 
-  // Who should get a notice by email: members whose role is in its audience, with email on and an address.
-  function recipients(n) {
-    const where = n.audience === 'member' ? 'id = ?' : n.audience === 'admins' ? "role = 'admin'" : n.audience === 'adults' ? "role IN ('admin', 'adult')" : '1';
-    return db.prepare(`SELECT email FROM members WHERE notify_email = 1 AND email IS NOT NULL AND ${where}`).all(...(n.audience === 'member' ? [n.memberId] : [])).map((r) => r.email);
-  }
-
-  async function drain() {
-    if (busy) return;
-    busy = true;
-    try {
-      while (queue.length) {
-        while (sent.length && sent[0] < now() - 3600_000) sent.shift();
-        if (sent.length >= PER_HOUR) { queue.length = 0; record('smtp_too_many'); break; }
-        const job = queue.shift();
-        sent.push(now());
-        try { await sendOne(job.to, job.subject, job.text); record(null); } catch (err) { record(/^[a-z_]+$/.test(err.code ?? '') ? err.code : 'smtp_failed'); }
-      }
-    } finally { busy = false; }
-  }
-
+  const out = outbox((j) => sendOne(j.to, j.subject, j.text), (code) => record(code === 'send_failed' ? 'smtp_failed' : code === 'too_many' ? 'smtp_too_many' : code), { now });
   addSink(db, (n) => {
     if (!config().on) return;
-    for (const to of recipients(n)) {
-      if (queue.length >= QUEUE) break;
-      queue.push({ to, subject: `${homeName()}: ${n.level === 'alert' ? 'Alert: ' : ''}${n.title}`, text: `${n.title}\n\n${n.body}\n\n${homeName()}, from irori. Change what you get in Settings on the hub.` });
+    for (const { email: to } of recipients(db, n, 'notify_email = 1 AND email IS NOT NULL')) {
+      out.push({ to, subject: `${homeName()}: ${n.level === 'alert' ? 'Alert: ' : ''}${n.title}`, text: `${n.title}\n\n${n.body}\n\n${homeName()}, from irori. Change what you get in Settings on the hub.` });
     }
-    drain();
+    out.drain();
   });
 
-  return { status, save, test, removePassword: () => vault.remove(PASSWORD), drain, idle: () => !busy && !queue.length };
+  return { status, save, test, removePassword: () => vault.remove(PASSWORD), idle: out.idle };
 }
 
-// A member's address and whether they want email. Admins only.
+// How each member gets notices outside the house: address, email on, and the linked Telegram's name
+// (never its chat number). Admins only.
 export function contacts(db) {
-  return db.prepare('SELECT id, email, notify_email FROM members ORDER BY id').all().map((m) => ({ id: m.id, email: m.email ?? '', notifyEmail: !!m.notify_email }));
+  return db.prepare('SELECT id, email, notify_email, telegram_chat, telegram_name FROM members ORDER BY id').all()
+    .map((m) => ({ id: m.id, email: m.email ?? '', notifyEmail: !!m.notify_email, telegram: m.telegram_chat ? m.telegram_name || 'Linked' : null }));
 }
 export function setContact(db, id, { email, notifyEmail }) {
   const m = db.prepare('SELECT id FROM members WHERE id = ?').get(id);

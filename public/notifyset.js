@@ -1,5 +1,5 @@
-// Settings, Notifications: the home's own mail server. And each member's email, in Settings, Members.
-// The password is write-only: the hub only ever shows its last 4 characters.
+// Settings, Notifications: the home's own mail server and Telegram bot. And each member's email and
+// linked Telegram, in Settings, Members. Passwords and tokens are write-only.
 import { $, api, esc, toast, MESSAGES } from './ui.js';
 
 const SAY = {
@@ -16,12 +16,22 @@ const SAY = {
   smtp_unreachable: 'Couldn’t reach the mail server. Check its name and port.',
   smtp_failed: 'The mail server stopped part way. Try again.',
   smtp_too_many: 'Over 30 emails in an hour, so the rest were held back.',
+  telegram_bad_token: 'Telegram didn’t accept that token. Copy it again from @BotFather.',
+  telegram_not_set_up: 'Set up the Telegram bot in Notifications first.',
+  telegram_unreachable: 'Couldn’t reach Telegram. Check the hub’s internet.',
+  telegram_in_use: 'Another app is reading this bot’s messages. Give the hub a bot of its own.',
+  telegram_blocked: 'Telegram says the chat was closed. Link it again from Members.',
+  telegram_too_many: 'Telegram asked the hub to slow down. Try again in a minute.',
+  telegram_failed: 'Telegram didn’t take the message. Try again.',
+  no_telegram: 'Link your own Telegram in Members first. The test goes to you.',
   vault_locked: 'Saved keys are locked on the hub. Put the recovery key back first (Settings, Security).',
 };
 const say = (code) => SAY[code] ?? MESSAGES[code] ?? 'That did not work. Try again.';
 const whenFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
 
 let contacts = [];
+let bot = null; // the home's Telegram bot, once set up
+let linking = null; // { id, until, timer } while a member's link code waits
 let onRefused = () => {};
 
 const flip = (sw) => sw.setAttribute('aria-checked', sw.getAttribute('aria-checked') !== 'true');
@@ -52,7 +62,28 @@ export async function loadNotify(refused) {
   if (r.status !== 200) return;
   contacts = r.contacts;
   showMail(r.email);
+  showTg(r.telegram);
   fillContact();
+}
+
+function showTg(t) {
+  bot = t.bot;
+  $('#tgBot').hidden = !bot;
+  $('#tgBotName').textContent = bot ? `@${bot}` : '';
+  $('#tgOn').setAttribute('aria-checked', t.on);
+  $('#tgToken').value = '';
+  $('#tgToken').required = !bot;
+  $('#tgToken').placeholder = bot ? 'Saved. Paste a new one to change bots' : '123456789:AA…';
+  $('#tgTest').disabled = !bot;
+  $('#tgState').textContent = t.lastError ? `Last try didn’t send. ${say(t.lastError)}`
+    : t.lastSentAt ? `Last message sent ${whenFmt.format(t.lastSentAt)}.` : bot ? 'Nothing sent yet.' : '';
+}
+
+async function saveTg() {
+  const r = await call('PUT', '/api/notify/telegram', { on: isOn($('#tgOn')), token: $('#tgToken').value });
+  if (r.status === 200) { contacts = r.contacts; showTg(r.telegram); }
+  else if (r.error !== 'admin_required') toast(say(r.error));
+  return r.status === 200;
 }
 
 async function saveMail() {
@@ -70,18 +101,51 @@ async function saveMail() {
 let shownFor = null;
 export function contactHtml(id) {
   shownFor = id;
-  const c = contacts.find((x) => x.id === id) ?? { email: '', notifyEmail: false };
+  const c = contacts.find((x) => x.id === id) ?? { id, email: '', notifyEmail: false, telegram: null };
   return `<h3>Notices</h3>
-   <p class="meta">In the app is always on. Email goes through the home’s mail server, set in Notifications.</p>
+   <p class="meta">In the app is always on. Email and Telegram go through the home’s own mail server and bot, set in Notifications.</p>
    <label class="lbl" for="mEmail">Email address</label>
    <input class="f" id="mEmail" type="email" maxlength="200" autocomplete="off" spellcheck="false" value="${esc(c.email)}">
-   <div class="r"><div class="txt">Email them notices<small>Only notices meant for them, never repeats.</small></div><button class="switch" type="button" role="switch" aria-checked="${c.notifyEmail}" aria-label="Email them notices" id="mMail"></button></div>`;
+   <div class="r"><div class="txt">Email them notices<small>Only notices meant for them, never repeats.</small></div><button class="switch" type="button" role="switch" aria-checked="${c.notifyEmail}" aria-label="Email them notices" id="mMail"></button></div>
+   <div id="mTg">${tgHtml(c)}</div>`;
 }
 function fillContact() {
   const c = contacts.find((x) => x.id === shownFor);
   if (!c || !$('#mEmail')) return;
   $('#mEmail').value = c.email;
   $('#mMail').setAttribute('aria-checked', c.notifyEmail);
+  $('#mTg').innerHTML = tgHtml(c);
+}
+
+function tgHtml(c) {
+  if (c.telegram) return `<div class="r"><div class="txt">Telegram: ${esc(c.telegram)}<small>Notices meant for them also go there.</small></div><div class="acts tight"><button class="pill" type="button" data-tg="unlink">Unlink</button></div></div>`;
+  if (linking && linking.id === c.id) return `<div class="r tglink"><div class="txt">On their phone, tap Open in Telegram, or send this to @${esc(bot)}<p class="gcode num">/start ${esc(linking.code)}</p><small>Works once, for 10 minutes.</small></div><div class="acts tight"><a class="pill solid" href="${esc(linking.url)}" target="_blank" rel="noopener noreferrer">Open in Telegram</a></div></div>`;
+  return `<div class="r"><div class="txt">Telegram: not linked<small>${bot ? 'They link it themselves with a one-time code.' : 'Set up the bot in Notifications first.'}</small></div>${bot ? '<div class="acts tight"><button class="pill" type="button" data-tg="link">Link</button></div>' : ''}</div>`;
+}
+
+// While a code waits, look every 3 s whether the person sent it.
+function stopLinking() { if (linking) clearInterval(linking.timer); linking = null; }
+async function tgAction(act) {
+  const id = shownFor;
+  if (act === 'unlink') {
+    const r = await call('DELETE', `/api/members/${id}/telegram`);
+    if (r.status !== 200) return r.error !== 'admin_required' && toast(say(r.error));
+    contacts = r.contacts;
+    return fillContact();
+  }
+  const r = await call('POST', `/api/members/${id}/telegram`);
+  if (r.status !== 200) return r.error !== 'admin_required' && toast(say(r.error));
+  stopLinking();
+  linking = { id, ...r.link };
+  linking.timer = setInterval(async () => {
+    if (Date.now() > linking.until || !$('#mTg')) { stopLinking(); return fillContact(); }
+    const n = await api('GET', '/api/notify');
+    if (n.status !== 200) return stopLinking();
+    contacts = n.contacts;
+    const c = contacts.find((x) => x.id === linking?.id);
+    if (c?.telegram) { const who = c.telegram; stopLinking(); fillContact(); toast(`Telegram linked: ${who}.`); }
+  }, 3000);
+  fillContact();
 }
 // Saved with the member's Save button. Unchanged fields send nothing.
 export async function saveContact(id) {
@@ -109,5 +173,33 @@ export function startNotifySettings() {
     if (r.status === 200) toast('Test sent to your own email. Check your inbox.');
     else if (r.error !== 'admin_required') toast(say(r.error));
   });
-  $('#memDetail').addEventListener('click', (e) => { if (e.target.closest('#mMail')) flip($('#mMail')); });
+  $('#memDetail').addEventListener('click', (e) => {
+    if (e.target.closest('#mMail')) flip($('#mMail'));
+    const act = e.target.closest('[data-tg]')?.dataset.tg;
+    if (act) tgAction(act);
+  });
+  $('#tgOn').addEventListener('click', (e) => flip(e.currentTarget));
+  $('#tgForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (await saveTg()) toast('Telegram settings saved.');
+  });
+  $('#tgTest').addEventListener('click', async () => {
+    if (!await saveTg()) return;
+    const r = await call('POST', '/api/notify/telegram/test');
+    if (r.telegram) showTg(r.telegram);
+    if (r.status === 200) toast('Test sent to your Telegram.');
+    else if (r.error !== 'admin_required') toast(say(r.error));
+  });
+  $('#tgDel').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    if (!btn.dataset.armed) { // a second press confirms, instead of a dialog that would block the kiosk
+      btn.dataset.armed = '1';
+      btn.title = 'Press again to remove the bot and every link';
+      toast('Press again to remove the bot. Everyone’s Telegram link goes too.');
+      setTimeout(() => { delete btn.dataset.armed; btn.title = 'Remove'; }, 4000);
+      return;
+    }
+    const r = await call('DELETE', '/api/notify/telegram');
+    if (r.status === 200) { contacts = r.contacts; showTg(r.telegram); toast('Telegram bot removed.'); }
+  });
 }

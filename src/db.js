@@ -186,6 +186,9 @@ const MIGRATIONS = [
   // 16: where a member gets notices by email (email.js). Admins only ever see these.
   `ALTER TABLE members ADD COLUMN email TEXT;
    ALTER TABLE members ADD COLUMN notify_email INTEGER NOT NULL DEFAULT 0 CHECK (notify_email IN (0, 1));`,
+  // 17: a member's linked Telegram chat (telegram.js), and the name to show for it. Admins only.
+  `ALTER TABLE members ADD COLUMN telegram_chat TEXT;
+   ALTER TABLE members ADD COLUMN telegram_name TEXT;`,
 ];
 
 export function openDb(file) {

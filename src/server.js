@@ -1,4 +1,5 @@
 import { contacts, createEmail, setContact } from './email.js';
+import { createTelegram } from './telegram.js';
 import { markRead, noticesFor, notify, onNotice, unreadFor } from './notify.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -131,12 +132,13 @@ async function signedInPage(res, provider, q) {
 
 const MAX_STREAMS = 50; // open notice streams across all screens
 
-export function createHub({ db, weather, vault, links = createLinks(db, vault), listLinks = createListLinks(db, vault), noteLinks = createNoteLinks(db, vault), email, publicDir, allowedHosts = [] }) {
+export function createHub({ db, weather, vault, links = createLinks(db, vault), listLinks = createListLinks(db, vault), noteLinks = createNoteLinks(db, vault), email, telegram, publicDir, allowedHosts = [] }) {
   publicDir = resolve(publicDir);
   const passkeys = createPasskeys(db);
   const homeName = () => getSetting(db, 'home_name') ?? 'irori';
   const streams = new Set();
   email ??= createEmail(db, vault, { homeName });
+  telegram ??= createTelegram(db, vault, { homeName, onLinked: (m, name) => audit(db, m.name, `Linked their Telegram${name ? ` (${name})` : ''}`) });
 
   async function api(req, res, path, query) {
     const token = readCookie(req);
@@ -563,8 +565,40 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       return send(res, 201, { member, members: listMembers(db) });
     }
 
-    // Notices by email: the home's mail server, a test to yourself, and each member's address.
-    if (route === 'GET /api/notify') return send(res, 200, { email: email.status(), contacts: contacts(db) });
+    // Notices by email and Telegram: the home's mail server and bot, a test to yourself, and each member's
+    // address and linked Telegram.
+    if (route === 'GET /api/notify') return send(res, 200, { email: email.status(), telegram: telegram.status(), contacts: contacts(db) });
+    if (route === 'PUT /api/notify/telegram') {
+      const body = await readJson(req);
+      const r = await telegram.save(body);
+      if (r.error) return send(res, r.error === 'vault_locked' ? 503 : 422, { error: r.error });
+      audit(db, by, typeof body.token === 'string' && body.token.trim() ? `Set the Telegram bot @${telegram.status().bot}` : `Turned Telegram notices ${telegram.status().on ? 'on' : 'off'}`);
+      return send(res, 200, { telegram: telegram.status(), contacts: contacts(db) });
+    }
+    if (route === 'DELETE /api/notify/telegram') {
+      telegram.remove();
+      audit(db, by, 'Removed the Telegram bot');
+      return send(res, 200, { telegram: telegram.status(), contacts: contacts(db) });
+    }
+    if (route === 'POST /api/notify/telegram/test') {
+      const r = await telegram.test(who.admin.id);
+      if (!r.error) audit(db, by, 'Sent a test Telegram message to themselves');
+      return send(res, r.error ? 422 : 200, { ...(r.error ? { error: r.error } : {}), telegram: telegram.status() });
+    }
+    const tg = path.match(/^\/api\/members\/(\d{1,9})\/telegram$/);
+    if (tg && (req.method === 'POST' || req.method === 'DELETE')) {
+      const target = getMember(db, Number(tg[1]));
+      if (!target) return send(res, 404, { error: 'not_found' });
+      if (req.method === 'DELETE') {
+        telegram.unlink(target.id);
+        audit(db, by, `Unlinked ${target.name}’s Telegram`);
+        return send(res, 200, { contacts: contacts(db) });
+      }
+      const r = telegram.startLink(target.id);
+      if (r.error) return send(res, 422, { error: r.error });
+      audit(db, by, `Made a Telegram link code for ${target.name}`);
+      return send(res, 200, { link: r });
+    }
     if (route === 'PUT /api/notify/email') {
       const problem = email.save(await readJson(req));
       if (problem) return send(res, problem === 'vault_locked' ? 503 : 422, { error: problem });

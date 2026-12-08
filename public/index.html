@@ -218,8 +218,9 @@
       <div>
        <h2>Channels</h2>
        <div class="r"><div class="txt">In the app<small>The Alerts bell on every screen.</small></div><span class="tag">Always on</span></div>
-       <p class="meta">Who gets email is set per person in Members.</p>
+       <p class="meta">Who gets email and Telegram is set per person in Members.</p>
       </div>
+      <div>
       <form id="mailForm" autocomplete="off">
        <h2>Email</h2>
        <p class="meta">Sent through your own mail provider, over an encrypted connection only. With Gmail or Outlook, use an app password, not your normal one.</p>
@@ -241,6 +242,21 @@
        </div>
        <p class="meta" id="mailState" aria-live="polite"></p>
       </form>
+      <form id="tgForm" autocomplete="off">
+       <h2 class="h2gap">Telegram</h2>
+       <p class="meta">Make a bot with @BotFather in Telegram and paste its token here. Each person then links their own Telegram in Members. Bot chats aren’t end-to-end encrypted, so only a notice’s title and short text are sent.</p>
+       <div class="r" id="tgBot" hidden><div class="txt"><span id="tgBotName"></span><small>The home’s bot</small></div><button class="pill ib" type="button" id="tgDel" aria-label="Remove the Telegram bot" title="Remove"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg></button></div>
+       <div class="r"><div class="txt">Send notices by Telegram<small>To members who linked their Telegram.</small></div><button class="switch" type="button" role="switch" aria-checked="false" aria-label="Send notices by Telegram" id="tgOn"></button></div>
+       <label class="lbl" for="tgToken">Bot token</label>
+       <input class="f" id="tgToken" type="password" maxlength="100" autocomplete="off" spellcheck="false" aria-describedby="tgTokenNote">
+       <p class="meta" id="tgTokenNote">Stored encrypted and never shown again.</p>
+       <div class="acts">
+        <button class="pill solid" type="submit">Save</button>
+        <button class="pill" type="button" id="tgTest">Send a test</button>
+       </div>
+       <p class="meta" id="tgState" aria-live="polite"></p>
+      </form>
+      </div>
      </div>
     </section>
 
