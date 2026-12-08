@@ -14,6 +14,8 @@ const AUDIENCES = ['everyone', 'adults', 'admins', 'member'];
 const listeners = new Set(); // screens waiting to hear that something changed (they then ask what)
 const sinks = new WeakMap(); // per home: channels that leave the hub (email, Telegram, phones), told of new notices, not repeats
 
+// Something screens show changed (a notice, or the hub's health): they re-ask.
+export function touch() { for (const fn of listeners) { try { fn(); } catch {} } }
 export function onNotice(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 export function addSink(db, fn) {
   if (!sinks.has(db)) sinks.set(db, new Set());
@@ -40,7 +42,7 @@ export function notify(db, { kind, title, body = '', level = 'info', to = 'every
     const notice = { id, kind, level, title: clip(title, 120), body: clip(body, 300), audience: to, memberId };
     for (const fn of sinks.get(db) ?? []) { try { fn(notice); } catch {} }
   }
-  for (const fn of listeners) { try { fn(); } catch {} }
+  touch();
   return id;
 }
 
@@ -49,6 +51,7 @@ export function notify(db, { kind, title, body = '', level = 'info', to = 'every
 export const KINDS = {
   lockout: { name: 'Wrong PIN on a keypad', to: 'admins', email: true, telegram: true },
   sync: { name: 'A linked account needs signing in again', to: 'its owner, or admins for the household’s', email: true, telegram: false },
+  ha: { name: 'Home Assistant not connected', to: 'admins', email: true, telegram: true },
 };
 const CHANNELS = ['email', 'telegram'];
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;

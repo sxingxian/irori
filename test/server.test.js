@@ -423,11 +423,16 @@ test('email settings are for admins, and the password never comes back', async (
   assert.equal((await call('POST', `/api/members/${sam.id}/telegram`, {}, cookie)).error, 'telegram_not_set_up');
   assert.equal((await call('PUT', '/api/notify/telegram', { token: 'nope', on: true }, cookie)).error, 'telegram_bad_token');
   assert.equal((await call('PUT', '/api/notify/rules', { quiet: { on: true, from: '9pm', to: '07:00' } }, cookie)).error, 'bad_quiet_hours');
+  assert.equal((await get('/api/health', cookie)).ha, 'off', 'no chip until Home Assistant is linked');
+  assert.equal((await call('PUT', '/api/ha', { url: 'http://ha.local/x', token: 't' }, cookie)).error, 'ha_bad_url');
+  assert.equal((await get('/api/ha', cookie)).ha.state, 'off');
   const ruled = await call('PUT', '/api/notify/rules', { kinds: { lockout: { telegram: false } }, quiet: { on: true, from: '22:00', to: '07:00' } }, cookie);
   assert.deepEqual([ruled.rules.kinds[0].email, ruled.rules.kinds[0].telegram, ruled.rules.quiet.on], [true, false, true]);
   assert.ok(!(await get('/api/me', cookie)).members.some((m) => 'email' in m), 'addresses stay off the member list');
   await call('POST', '/api/profile', { to: 'household' }, cookie);
   assert.equal((await get('/api/notify', cookie)).error, 'admin_required');
+  assert.equal((await get('/api/ha', cookie)).error, 'admin_required');
+  assert.equal((await get('/api/health', cookie)).ha, 'off');
   assert.equal((await call('PUT', '/api/push', { endpoint: 'https://fcm.googleapis.com/fcm/send/x', keys: {} }, cookie)).error, 'member_only', 'the shared screen can’t take phone notifications');
   assert.equal((await call('POST', '/api/push/check', {}, cookie)).for, null);
   await call('POST', '/api/profile', { to: got.contacts[0].id, pin: '4719' }, cookie);

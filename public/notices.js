@@ -59,7 +59,21 @@ export function startNotices() {
   });
   // The browser reconnects by itself if the hub restarts.
   live = new EventSource('/api/notices/live');
-  live.onmessage = refresh;
+  live.onmessage = () => { refresh(); health(); };
+  health();
+}
+
+// The health chip: shown once Home Assistant is linked, "All OK" or what needs someone.
+async function health() {
+  const r = await api('GET', '/api/health');
+  const chip = $('#hchip');
+  if (r.status !== 200 || r.ha === 'off') { chip.hidden = true; return; }
+  const down = r.ha === 'down';
+  chip.hidden = false;
+  chip.classList.toggle('bad', down);
+  $('#hchipT').textContent = down ? '1 needs you' : 'All OK';
+  chip.setAttribute('aria-label', down ? 'Health: Home Assistant isn’t connected' : 'Health: everything is OK');
+  chip.title = down ? 'Home Assistant isn’t connected' : 'Home Assistant is connected';
 }
 
 export function noticesFor(next) {

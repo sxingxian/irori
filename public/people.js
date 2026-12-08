@@ -3,6 +3,7 @@
 import { showLinks, closeLinkSheet, showAppKeys } from './links.js';
 import { contactHtml, loadNotify, saveContact, startNotifySettings } from './notifyset.js';
 import { pushOff, pushOn, pushState } from './push.js';
+import { showHa, startHaSettings } from './hasettings.js';
 import { $, api, esc, pad, toast, wrongPin, MESSAGES, askPin, askNewPin, makePasskey, getPasskey, passkeysWork, setPasskeysHere, passkeysHere, drawPager, showHomeName } from './ui.js';
 
 const ROLE = { admin: 'Admin', adult: 'Adult', child: 'Child' };
@@ -193,7 +194,7 @@ function renderSettings() {
   renderMembers();
   if (stab === 'members' || stab === 'notif') loadNotify(refresh);
   if (stab === 'security') { loadAudit(); loadScreens(); }
-  if (stab === 'ints') showAppKeys();
+  if (stab === 'ints') { showAppKeys(); showHa(refresh); }
   if (stab === 'ints') showLinks({ box: $('#adminLinks'), owner: 'home', members: me.members, onRefused: (r) => r.error === 'admin_required' && refresh() });
   if (stab === 'ints') showLinks({ box: $('#adminLists'), kind: 'lists', owner: 'home', members: me.members, onRefused: (r) => r.error === 'admin_required' && refresh() });
   if (stab === 'ints') showLinks({ box: $('#adminNotes'), kind: 'notes', owner: 'home', members: me.members, onRefused: (r) => r.error === 'admin_required' && refresh() });
@@ -399,6 +400,7 @@ export function startPeople(first, changed) {
   });
 
   startNotifySettings();
+  startHaSettings();
   $('#setUnlock').addEventListener('click', unlock);
   $('#selfUnlock').addEventListener('click', unlockSelf);
   $('#selfDone').addEventListener('click', async () => { await api('DELETE', '/api/self'); location.hash = '#now'; await refresh(); });
