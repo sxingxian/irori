@@ -189,6 +189,15 @@ const MIGRATIONS = [
   // 17: a member's linked Telegram chat (telegram.js), and the name to show for it. Admins only.
   `ALTER TABLE members ADD COLUMN telegram_chat TEXT;
    ALTER TABLE members ADD COLUMN telegram_name TEXT;`,
+  // 18: devices that get phone notifications (webpush.js), each for one member.
+  `CREATE TABLE push_subs (
+     id INTEGER PRIMARY KEY,
+     member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+     endpoint TEXT NOT NULL UNIQUE,
+     p256dh TEXT NOT NULL,
+     auth TEXT NOT NULL,
+     created_at INTEGER NOT NULL
+   ) STRICT;`,
 ];
 
 export function openDb(file) {

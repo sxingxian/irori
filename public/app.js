@@ -4,6 +4,7 @@ import { startCalendar, calendarFor, showCalendar } from './calendar.js';
 import { startTodos, todosFor, showTodos } from './todos.js';
 import { startNotes, notesFor, showNotes } from './notes.js';
 import { startNotices, noticesFor } from './notices.js';
+import { startPush } from './push.js';
 import { $, api, pad, toast, wrongPin, MESSAGES, askNewPin, PASSKEY, getPasskey, passkeysWork, setPasskeysHere, showHomeName } from './ui.js';
 
 const SETUP_PIN = '8888';
@@ -104,6 +105,7 @@ startCalendar();
 startTodos();
 startNotes();
 startNotices();
+startPush();
 // Whenever the person using the screen changes, the greeting and the menu follow.
 startPeople(me, (profile, members) => {
   role = profile.role;

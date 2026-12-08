@@ -122,13 +122,14 @@ async function saveMail() {
 let shownFor = null;
 export function contactHtml(id) {
   shownFor = id;
-  const c = contacts.find((x) => x.id === id) ?? { id, email: '', notifyEmail: false, telegram: null };
+  const c = contacts.find((x) => x.id === id) ?? { id, email: '', notifyEmail: false, telegram: null, phones: 0 };
   return `<h3>Notices</h3>
-   <p class="meta">In the app is always on. Email and Telegram go through the home’s own mail server and bot, set in Notifications.</p>
+   <p class="meta">In the app is always on, also on phones they turn it on for. Email and Telegram go through the home’s own mail server and bot, set in Notifications.</p>
    <label class="lbl" for="mEmail">Email address</label>
    <input class="f" id="mEmail" type="email" maxlength="200" autocomplete="off" spellcheck="false" value="${esc(c.email)}">
    <div class="r"><div class="txt">Email them notices<small>Only notices meant for them, never repeats.</small></div><button class="switch" type="button" role="switch" aria-checked="${c.notifyEmail}" aria-label="Email them notices" id="mMail"></button></div>
-   <div id="mTg">${tgHtml(c)}</div>`;
+   <div id="mTg">${tgHtml(c)}</div>
+   <div id="mPush">${phonesHtml(c)}</div>`;
 }
 function fillContact() {
   const c = contacts.find((x) => x.id === shownFor);
@@ -136,7 +137,11 @@ function fillContact() {
   $('#mEmail').value = c.email;
   $('#mMail').setAttribute('aria-checked', c.notifyEmail);
   $('#mTg').innerHTML = tgHtml(c);
+  $('#mPush').innerHTML = phonesHtml(c);
 }
+
+// Phones are added by the person on the phone itself; a lost one is turned off here.
+const phonesHtml = (c) => `<div class="r"><div class="txt">Phone notifications: ${c.phones ? `${c.phones} device${c.phones === 1 ? '' : 's'}` : 'none'}<small>${c.phones ? 'Lost a phone? Turn them all off.' : 'They turn it on from their name in the menu, on their phone.'}</small></div>${c.phones ? '<div class="acts tight"><button class="pill" type="button" data-tg="phonesOff">Turn all off</button></div>' : ''}</div>`;
 
 function tgHtml(c) {
   if (c.telegram) return `<div class="r"><div class="txt">Telegram: ${esc(c.telegram)}<small>Notices meant for them also go there.</small></div><div class="acts tight"><button class="pill" type="button" data-tg="unlink">Unlink</button></div></div>`;
@@ -148,6 +153,13 @@ function tgHtml(c) {
 function stopLinking() { if (linking) clearInterval(linking.timer); linking = null; }
 async function tgAction(act) {
   const id = shownFor;
+  if (act === 'phonesOff') {
+    const r = await call('DELETE', `/api/members/${id}/push`);
+    if (r.status !== 200) return r.error !== 'admin_required' && toast(say(r.error));
+    contacts = r.contacts;
+    toast('Phone notifications turned off on all their devices.');
+    return fillContact();
+  }
   if (act === 'unlink') {
     const r = await call('DELETE', `/api/members/${id}/telegram`);
     if (r.status !== 200) return r.error !== 'admin_required' && toast(say(r.error));

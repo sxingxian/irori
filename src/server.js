@@ -1,5 +1,6 @@
 import { contacts, createEmail, setContact } from './email.js';
 import { createTelegram } from './telegram.js';
+import { createWebPush } from './webpush.js';
 import { markRead, noticesFor, notify, onNotice, rules, saveRules, unreadFor } from './notify.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -132,12 +133,13 @@ async function signedInPage(res, provider, q) {
 
 const MAX_STREAMS = 50; // open notice streams across all screens
 
-export function createHub({ db, weather, vault, links = createLinks(db, vault), listLinks = createListLinks(db, vault), noteLinks = createNoteLinks(db, vault), email, telegram, publicDir, allowedHosts = [] }) {
+export function createHub({ db, weather, vault, links = createLinks(db, vault), listLinks = createListLinks(db, vault), noteLinks = createNoteLinks(db, vault), email, telegram, push, publicDir, allowedHosts = [] }) {
   publicDir = resolve(publicDir);
   const passkeys = createPasskeys(db);
   const homeName = () => getSetting(db, 'home_name') ?? 'irori';
   const streams = new Set();
   email ??= createEmail(db, vault, { homeName });
+  push ??= createWebPush(db, vault, { homeName });
   telegram ??= createTelegram(db, vault, { homeName, onLinked: (m, name) => audit(db, m.name, `Linked their Telegram${name ? ` (${name})` : ''}`) });
 
   async function api(req, res, path, query) {
@@ -310,6 +312,23 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
     if (route === 'POST /api/notices/read') {
       markRead(db, who.profile, (await readJson(req)).ids);
       return send(res, 200, { unread: unreadFor(db, who.profile) });
+    }
+    // Phone notifications on this device, for the member using the screen. The device's subscription
+    // is its own; knowing its endpoint is enough to check or remove it.
+    if (route === 'POST /api/push/check') {
+      const body = await readJson(req);
+      try { return send(res, 200, { key: push.publicKey(), for: push.owner(body.endpoint) }); } catch (err) { return send(res, 503, { error: err.code ?? 'failed' }); }
+    }
+    if (route === 'PUT /api/push') {
+      if (who.profile.kind !== 'member') return send(res, 403, { error: 'member_only' });
+      const problem = push.add(who.profile.id, await readJson(req));
+      if (problem) return send(res, 422, { error: problem });
+      audit(db, who.profile.name, 'Turned on phone notifications on a device');
+      return send(res, 200, { for: who.profile.name });
+    }
+    if (route === 'DELETE /api/push') {
+      push.remove((await readJson(req)).endpoint);
+      return send(res, 200, { for: null });
     }
     if (route === 'GET /api/notices/live') {
       if (streams.size >= MAX_STREAMS) return send(res, 503, { error: 'busy' });
@@ -591,6 +610,14 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       const r = await telegram.test(who.admin.id);
       if (!r.error) audit(db, by, 'Sent a test Telegram message to themselves');
       return send(res, r.error ? 422 : 200, { ...(r.error ? { error: r.error } : {}), telegram: telegram.status() });
+    }
+    const pushes = path.match(/^\/api\/members\/(\d{1,9})\/push$/);
+    if (pushes && req.method === 'DELETE') {
+      const target = getMember(db, Number(pushes[1]));
+      if (!target) return send(res, 404, { error: 'not_found' });
+      push.removeAll(target.id);
+      audit(db, by, `Turned off phone notifications on all of ${target.name}’s devices`);
+      return send(res, 200, { contacts: contacts(db) });
     }
     const tg = path.match(/^\/api\/members\/(\d{1,9})\/telegram$/);
     if (tg && (req.method === 'POST' || req.method === 'DELETE')) {
