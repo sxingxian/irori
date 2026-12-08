@@ -218,7 +218,7 @@ main{padding:28px clamp(18px,3vw,44px) 140px;max-width:1360px;width:100%}
 .lrows{display:grid;gap:4px;margin-top:14px}.lrows .r{margin-top:0}
 #adminLinks .tabs,#adminLists .tabs,#adminNotes .tabs{margin-top:14px}
 .r.rule{flex-wrap:wrap;row-gap:10px}
-.r .txt small.bad{color:var(--alert)}
+.r .txt small.bad,.r .txt span.bad{color:var(--alert)}
 .how{margin-top:16px;font-size:14px;color:var(--mute)}.how summary{cursor:pointer;color:var(--ink);font-weight:500;min-height:32px}.how p{margin-top:8px;max-width:60ch}.how b{color:var(--ink);font-weight:500}
 #setSelf{max-width:720px}#setSelf .mhead{justify-content:space-between}
 /* Google sign-in: the code to type, the steps for the app key */
@@ -279,6 +279,9 @@ main{padding:28px clamp(18px,3vw,44px) 140px;max-width:1360px;width:100%}
 .steps code{font-size:.92em;word-break:break-all;user-select:all}
 body.back{display:grid;place-items:center;min-height:100vh;padding:24px}body.back .sheet{max-width:440px;width:100%;padding:28px 32px}body.back h1{margin:0 0 6px;font-size:32px;font-weight:500}
 /* the bell on the rail, above the profile; the count in the alert colour */
+.hchip{margin-top:auto;display:flex;flex-direction:column;align-items:center;gap:5px;width:74px;padding:8px 0;font-size:11.5px;font-weight:500;color:var(--mute);text-align:center}
+.hchip .dot{width:8px;height:8px;border-radius:50%;background:var(--mute)}.hchip.bad{color:var(--ink)}.hchip.bad .dot{background:var(--alert)}
+.hchip:not([hidden])+.bell{margin-top:0}
 .bell{margin-top:auto;width:74px;min-height:54px;border-radius:18px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:11.5px;font-weight:500;color:var(--mute)}
 .bell:hover{color:var(--ink);background:var(--step)}
 .bell .bi{position:relative;display:block;height:21px}.bell svg{width:21px;height:21px}
@@ -286,3 +289,4 @@ body.back{display:grid;place-items:center;min-height:100vh;padding:24px}body.bac
 .bell:not([hidden])+.prof{margin-top:4px}
 .r.unread .txt{font-weight:500}.r.unread .tag{color:var(--ink)}
 @media (max-width:760px){.bell{margin-top:0;width:72px;min-height:52px;font-size:10.5px}}
+@media (max-width:760px){.hchip{margin-top:0;width:64px;font-size:10.5px}.hchip:not(.bad){display:none}}

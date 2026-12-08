@@ -1,6 +1,7 @@
 import { contacts, createEmail, setContact } from './email.js';
 import { createTelegram } from './telegram.js';
 import { createWebPush } from './webpush.js';
+import { createHomeAssistant } from './homeassistant.js';
 import { markRead, noticesFor, notify, onNotice, rules, saveRules, unreadFor } from './notify.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -133,13 +134,15 @@ async function signedInPage(res, provider, q) {
 
 const MAX_STREAMS = 50; // open notice streams across all screens
 
-export function createHub({ db, weather, vault, links = createLinks(db, vault), listLinks = createListLinks(db, vault), noteLinks = createNoteLinks(db, vault), email, telegram, push, publicDir, allowedHosts = [] }) {
+export function createHub({ db, weather, vault, links = createLinks(db, vault), listLinks = createListLinks(db, vault), noteLinks = createNoteLinks(db, vault), email, telegram, push, ha, publicDir, allowedHosts = [] }) {
   publicDir = resolve(publicDir);
   const passkeys = createPasskeys(db);
   const homeName = () => getSetting(db, 'home_name') ?? 'irori';
   const streams = new Set();
   email ??= createEmail(db, vault, { homeName });
   push ??= createWebPush(db, vault, { homeName });
+  ha ??= createHomeAssistant(db, vault);
+  ha.start();
   telegram ??= createTelegram(db, vault, { homeName, onLinked: (m, name) => audit(db, m.name, `Linked their Telegram${name ? ` (${name})` : ''}`) });
 
   async function api(req, res, path, query) {
@@ -305,6 +308,8 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
     }
 
     if (route === 'GET /api/weather') return send(res, 200, weather.get());
+    // Health for the chip on every screen: only whether things are up, never addresses or keys.
+    if (route === 'GET /api/health') return send(res, 200, { ha: ha.health() });
 
     // Notices for whoever is using this screen. The live stream only says "something changed";
     // the screen then asks, as itself, so a stream never carries a notice to the wrong person.
@@ -584,6 +589,21 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       return send(res, 201, { member, members: listMembers(db) });
     }
 
+    // Home Assistant: the address and token. The token is write-only.
+    if (route === 'GET /api/ha') return send(res, 200, { ha: ha.status() });
+    if (route === 'PUT /api/ha') {
+      const body = await readJson(req);
+      const r = await ha.save(body);
+      if (r.error) return send(res, r.error === 'vault_locked' ? 503 : 422, { error: r.error });
+      audit(db, by, `Linked Home Assistant at ${ha.status().url}${typeof body.token === 'string' && body.token.trim() ? ' with a new token' : ''}`);
+      return send(res, 200, { ha: ha.status() });
+    }
+    if (route === 'DELETE /api/ha') {
+      ha.remove();
+      audit(db, by, 'Unlinked Home Assistant');
+      return send(res, 200, { ha: ha.status() });
+    }
+
     // Notices by email and Telegram: the home's mail server and bot, a test to yourself, and each member's
     // address and linked Telegram.
     if (route === 'GET /api/notify') return send(res, 200, { email: email.status(), telegram: telegram.status(), rules: rules(db), contacts: contacts(db) });
@@ -698,7 +718,7 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
     return send(res, 404, { error: 'not_found' });
   }
 
-  return createServer(async (req, res) => {
+  const server = createServer(async (req, res) => {
     try {
       if (!hostAllowed(req.headers.host, allowedHosts)) return send(res, 421, { error: 'unknown_host' });
       const { pathname: path, searchParams } = new URL(req.url, 'http://x');
@@ -720,4 +740,6 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       if (!res.headersSent) send(res, err.status ?? 500, { error: err.status ? err.message.replace(' ', '_') : 'server_error' });
     }
   });
+  server.on('close', () => ha.stop());
+  return server;
 }

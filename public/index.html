@@ -25,6 +25,7 @@
    <a href="#notes" data-view="notes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20c3-1 4-5 7-5s2 4 5 4 4-3 4-3"/><path d="M14 4l5 5-8 8H6v-5z"/></svg>Notes</a>
    <a href="#settings" data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></svg>Settings</a>
   </nav>
+  <div class="hchip" id="hchip" role="status" hidden><i class="dot" aria-hidden="true"></i><span id="hchipT"></span></div>
   <button class="bell" id="bell" type="button" aria-haspopup="dialog" aria-label="Notifications" hidden><span class="bi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg><i class="num" id="bellNum" hidden></i></span>Alerts</button>
   <button class="prof" id="prof" type="button" aria-haspopup="dialog"><span class="av" id="profAv" aria-hidden="true"></span><span id="profName">Household</span></button>
  </aside>
@@ -186,7 +187,18 @@
     </section>
 
     <section class="gl pad st" data-panel="ints" aria-label="Integrations">
-     <h2>Calendars</h2>
+     <h2>Home Assistant</h2>
+     <p class="meta">The hub keeps one live link to Home Assistant and passes changes to every screen. Screens never see its token.</p>
+     <div class="r" id="haRow"><div class="txt" id="haTxt">Not linked</div><button class="pill ib" type="button" id="haDel" aria-label="Unlink Home Assistant" title="Unlink" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg></button></div>
+     <form id="haForm" autocomplete="off">
+      <label class="lbl" for="haUrl">Address</label>
+      <input class="f" id="haUrl" maxlength="200" spellcheck="false" placeholder="http://homeassistant.local:8123" required>
+      <label class="lbl" for="haToken">Long-lived access token</label>
+      <input class="f" id="haToken" type="password" maxlength="1000" autocomplete="off" spellcheck="false" aria-describedby="haTokenNote">
+      <p class="meta" id="haTokenNote">In Home Assistant, open your profile, then Security, then Long-lived access tokens, then Create token. It is stored encrypted and never shown again.</p>
+      <div class="acts"><button class="pill solid" type="submit" id="haGo">Link</button></div>
+     </form>
+     <h2 class="h2gap">Calendars</h2>
      <div id="adminLinks"></div>
      <h2 class="h2gap">Lists</h2>
      <div id="adminLists"></div>
