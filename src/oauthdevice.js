@@ -2,6 +2,10 @@
 // The screen shows a short code; the person enters it on the service's own page on any phone; the hub
 // picks up the tokens. Each home uses its own app key, so nothing passes through irori's servers.
 // A provider supplies its endpoints, scopes, how to check its app key, and how to read calendars.
+// A provider with authUrl signs in through the browser instead (Google allows Tasks only that way): start
+// gives the service's page to open, the service sends the person back with a one-time code, and complete()
+// swaps it for tokens, proved with PKCE. The screen asks poll() how it's going, as with a code.
+import { createHash, randomBytes } from 'node:crypto';
 
 const MAX_FLOWS = 20;
 const MAX_TEXT_BYTES = 1_000_000;
@@ -55,10 +59,11 @@ export function createDeviceSignIn(vault, p, { fetch = globalThis.fetch, now = (
   const removeApp = () => vault.remove(p.appKey);
 
   // A sign-in asks to read calendars, or, when someone turns on "Add events here", to change them too.
-  async function start(owner, { write = false } = {}) {
+  async function start(owner, { write = false, redirectUri } = {}) {
     const a = app();
     for (const [id, f] of flows) if (f.expires < now()) flows.delete(id);
     if (flows.size >= MAX_FLOWS) throw fail('too_many_flows');
+    if (p.authUrl) return startRedirect(owner, a, write, redirectUri);
     const r = await form(p.deviceUrl, { client_id: a.clientId, scope: write ? p.writeScopes : p.scopes });
     if (!r.ok) throw fail(['invalid_client', 'unauthorized_client'].includes(r.data.error) ? 'bad_app_key' : `${p.name}_unreachable`);
     const id = crypto.randomUUID();
@@ -68,11 +73,67 @@ export function createDeviceSignIn(vault, p, { fetch = globalThis.fetch, now = (
     return { flowId: id, userCode: String(r.data.user_code), verificationUrl: p.verificationUrl, expiresIn: life };
   }
 
+  function startRedirect(owner, a, write, redirectUri) {
+    if (typeof redirectUri !== 'string' || !/^(https:\/\/[a-z0-9.-]+(:\d+)?|http:\/\/(localhost|127\.0\.0\.1)(:\d+)?)\/[\w/.-]*$/i.test(redirectUri)) throw fail('bad_redirect');
+    const id = crypto.randomUUID();
+    const state = randomBytes(32).toString('base64url'); // the only thing the way back carries
+    const verifier = randomBytes(48).toString('base64url');
+    const life = 600;
+    flows.set(id, { owner, write: !!write, state, verifier, redirectUri, expires: now() + life * 1000 });
+    const q = new URLSearchParams({
+      client_id: a.clientId, redirect_uri: redirectUri, response_type: 'code', scope: write ? p.writeScopes : p.scopes, state,
+      code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
+      access_type: 'offline', prompt: 'consent', // a refresh token every time, so the hub can keep syncing
+    });
+    return { flowId: id, authUrl: `${p.authUrl}?${q}`, expiresIn: life };
+  }
+
+  // The way back: state finds the sign-in (once only), code is swapped for tokens. error is the service's own,
+  // for example when the person said no.
+  async function complete({ state, code, error } = {}) {
+    const entry = typeof state === 'string' && state.length >= 40 ? [...flows].find(([, x]) => x.state === state) : null;
+    if (!entry) return { error: 'flow_expired' };
+    const [id, f] = entry;
+    if (f.used) return { error: 'flow_expired' };
+    if (f.expires < now()) { flows.delete(id); return { error: 'flow_expired' }; }
+    f.used = true;
+    if (error || typeof code !== 'string' || !code || code.length > 2048) { f.error = error === 'access_denied' ? 'signin_declined' : `${p.name}_unreachable`; return { error: f.error }; }
+    try {
+      const a = app();
+      const r = await form(p.tokenUrl, { client_id: a.clientId, ...secretOf(a), code, code_verifier: f.verifier, redirect_uri: f.redirectUri, grant_type: 'authorization_code' });
+      if (!r.ok || !r.data.refresh_token) { f.error = ['invalid_client', 'unauthorized_client'].includes(r.data.error) ? 'bad_app_key' : `${p.name}_unreachable`; return { error: f.error }; }
+      await signedIn(f, r.data);
+      return { ok: true };
+    } catch (err) { f.error = err.code ?? `${p.name}_unreachable`; return { error: f.error }; }
+  }
+
+  // Without an address of its own, the hub sends the person to localhost, a page that won't load; they paste
+  // its address here. It must be that page, for this sign-in.
+  async function paste(id, owner, address) {
+    const f = flows.get(id);
+    if (!f || f.owner !== owner || !f.state) return { error: 'flow_expired' };
+    if (!f.used) {
+      const u = typeof address === 'string' && address.length <= 4096 && URL.canParse(address.trim()) ? new URL(address.trim()) : null;
+      const back = new URL(f.redirectUri);
+      if (!u || u.origin !== back.origin || u.pathname !== back.pathname || u.searchParams.get('state') !== f.state) return { error: 'bad_address' };
+      await complete({ state: f.state, code: u.searchParams.get('code'), error: u.searchParams.get('error') });
+    }
+    return poll(id, owner);
+  }
+
+  async function signedIn(f, data) {
+    f.tokens = { refresh: data.refresh_token, access: data.access_token };
+    f.email = emailOf(data.id_token, p.label);
+    f.calendars = (await p.calendars((url, h) => get(url, f.tokens.access, h))).slice(0, 100);
+  }
+
   // The screen asks every few seconds; the hub asks the service no faster than it allows.
   async function poll(id, owner) {
     const f = flows.get(id);
     if (!f || f.owner !== owner || f.expires < now()) { if (f?.owner === owner) flows.delete(id); return { error: 'flow_expired' }; }
     if (f.calendars) return { done: true, email: f.email, calendars: f.calendars };
+    if (f.error) { flows.delete(id); return { error: f.error }; }
+    if (f.state) return { pending: true }; // waiting for the way back
     if (now() < f.nextPoll) return { pending: true };
     f.nextPoll = now() + f.interval;
     const a = app();
@@ -84,9 +145,7 @@ export function createDeviceSignIn(vault, p, { fetch = globalThis.fetch, now = (
       return { error: ['access_denied', 'authorization_declined'].includes(r.data.error) ? 'signin_declined' : r.data.error === 'expired_token' ? 'flow_expired' : `${p.name}_unreachable` };
     }
     if (!r.data.refresh_token) { flows.delete(id); return { error: `${p.name}_unreachable` }; }
-    f.tokens = { refresh: r.data.refresh_token, access: r.data.access_token };
-    f.email = emailOf(r.data.id_token, p.label);
-    f.calendars = (await p.calendars((url, h) => get(url, f.tokens.access, h))).slice(0, 100);
+    await signedIn(f, r.data);
     return { done: true, email: f.email, calendars: f.calendars };
   }
 
@@ -124,7 +183,7 @@ export function createDeviceSignIn(vault, p, { fetch = globalThis.fetch, now = (
     try { await form(p.revokeUrl, { token: refresh }); } catch {}
   }
 
-  return { name: p.name, setApp, appStatus, removeApp, start, poll, take, events, write, revoke };
+  return { name: p.name, redirect: !!p.authUrl, setApp, appStatus, removeApp, start, poll, complete, paste, take, events, write, revoke };
 }
 
 // The email in the ID token, only to label the account. It came straight from the service over TLS.

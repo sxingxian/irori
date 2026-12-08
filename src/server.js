@@ -110,8 +110,22 @@ export function homeNameProblem(name) {
 }
 
 const ROLE_WORD = { admin: 'an Admin', adult: 'an Adult', child: 'a Child' };
-const PROVIDER_NAME = { google: 'Google', microsoft: 'Microsoft', microsoft_todo: 'Microsoft To Do', microsoft_notes: 'OneNote', notion_todo: 'Notion', notion_notes: 'Notion' };
+const PROVIDER_NAME = { google: 'Google', microsoft: 'Microsoft', microsoft_todo: 'Microsoft To Do', microsoft_notes: 'OneNote', notion_todo: 'Notion', notion_notes: 'Notion', google_todo: 'Google Tasks', google_web: 'Google web' };
 const actorOf = (w) => w.admin?.name ?? (w.profile.kind === 'member' ? w.profile.name : w.profile.kind === 'guest' ? 'Guest' : 'Household');
+
+// Where a browser sign-in comes back to: the hub's own Tailscale address when the screen is on it.
+// Anywhere else the hub has no address the service would accept, so the person pastes the way back in.
+const backTo = (req) => (fromOutside(req) ? `https://${req.headers.host}/oauth/google` : 'http://localhost/oauth/google');
+
+// The page a browser sign-in comes back to. Only state finds the sign-in; nothing here needs a session.
+async function signedInPage(res, provider, q) {
+  const r = provider?.complete ? await provider.complete({ state: q.get('state'), code: q.get('code'), error: q.get('error') }) : { error: 'not_found' };
+  const [title, line] = r.ok ? ['Signed in', 'Go back to irori to pick what to show. You can close this tab.']
+    : r.error === 'signin_declined' ? ['Sign-in cancelled', 'Nothing was linked. You can close this tab.']
+    : ['Not signed in', 'That sign-in didn’t finish. Go back to irori and start again. You can close this tab.'];
+  send(res, r.ok ? 200 : 400, `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} · irori</title><link rel="stylesheet" href="/app.css"></head><body class="back"><div class="sheet gl"><h1>${title}</h1><p class="meta">${line}</p></div></body></html>`,
+    { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+}
 
 export function createHub({ db, weather, vault, links = createLinks(db, vault), listLinks = createListLinks(db, vault), noteLinks = createNoteLinks(db, vault), publicDir, allowedHosts = [] }) {
   publicDir = resolve(publicDir);
@@ -315,17 +329,19 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       const rest = path.slice(linkBase.length);
       if (rest === '' && req.method === 'GET') return send(res, 200, { links: L.list(owner), ready: Object.fromEntries(Object.entries(L.providers).map(([k, p]) => [k, p.appStatus().saved])) });
       // Signing in at Google or Microsoft with a code: start, ask how it's going, then keep what was picked.
-      const signIn = rest.match(/^\/([a-z]{1,20})\/(start|poll|finish|allow)$/);
-      if (signIn && req.method === 'POST' && Object.hasOwn(L.providers, signIn[1]) && !(notCalendars && signIn[2] === 'allow')) {
+      const signIn = rest.match(/^\/([a-z]{1,20})\/(start|poll|finish|allow|paste)$/);
+      if (signIn && req.method === 'POST' && Object.hasOwn(L.providers, signIn[1]) && !(notCalendars && signIn[2] === 'allow') && (signIn[2] !== 'paste' || L.providers[signIn[1]].redirect)) {
         const [, name, step] = signIn;
         const p = L.providers[name];
         let r;
         try {
-          r = step === 'start' ? await p.start(owner, { write: body.write === true && !notCalendars, token: body.token })
+          r = step === 'start' ? await p.start(owner, { write: body.write === true && !notCalendars, token: body.token, redirectUri: backTo(req) })
             : step === 'poll' ? await p.poll(String(body.flowId ?? ''), owner)
+            : step === 'paste' ? await p.paste(String(body.flowId ?? ''), owner, body.address)
             : step === 'allow' ? await links.allowWrite({ provider: name, owner, flowId: body.flowId, calendarId: body.calendarId })
             : await L.addAccount({ provider: name, owner, flowId: body.flowId, remoteIds: body.remoteIds });
         } catch (err) { r = { error: err.code && /^[a-z_]+$/.test(err.code) ? err.code : `${name}_unreachable` }; }
+        if (step === 'start' && r.authUrl) r.paste = !fromOutside(req); // no address of its own to come back to
         const service = PROVIDER_NAME[`${name}${suffix}`];
         if (step === 'allow' && !r.error) audit(db, by, `Let the hub add events to ${r.link.name} (${service}, ${r.account}) for ${ownerName}`);
         if (step === 'finish' && !r.error) audit(db, by, `Signed in the ${service} account ${r.account} for ${ownerName}, ${r.added} ${thing}${r.added === 1 ? '' : 's'}`);
@@ -467,9 +483,10 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
     if (route === 'GET /api/vault') return send(res, 200, { locked: vault.locked });
 
     // The home's own app keys for Google and Microsoft. Saved sealed; only whether one is saved comes back.
-    const appRoute = path.match(/^\/api\/apps\/(google|microsoft)$/);
+    // google_web is the second Google key, a "Web application" client, for Google Tasks.
+    const appRoute = path.match(/^\/api\/apps\/(google|microsoft|google_web)$/);
     if (appRoute) {
-      const p = links.providers[appRoute[1]];
+      const p = appRoute[1] === 'google_web' ? listLinks.providers.google : links.providers[appRoute[1]];
       const label = PROVIDER_NAME[appRoute[1]];
       if (req.method === 'GET') return send(res, 200, p.appStatus());
       if (req.method === 'PUT') {
@@ -565,6 +582,7 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
     try {
       if (!hostAllowed(req.headers.host, allowedHosts)) return send(res, 421, { error: 'unknown_host' });
       const { pathname: path, searchParams } = new URL(req.url, 'http://x');
+      if (path === '/oauth/google' && req.method === 'GET') return await signedInPage(res, listLinks.providers.google, searchParams);
       if (!path.startsWith('/api/')) {
         if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: 'method_not_allowed' });
         return await serveStatic(req, res, publicDir);

@@ -70,3 +70,53 @@ export function googleStart(e, homeTz) {
   const ms = Date.parse(e.start.dateTime);
   return Number.isNaN(ms) ? null : homeClock(ms, homeTz);
 }
+
+// Google Tasks, two-way like every linked list. Google allows Tasks only through a browser sign-in, so this
+// uses the home's second Google app key, a "Web application" client, kept apart from the TV one above.
+// "Calendars" in the shared sign-in are task lists here.
+const TASKS_API = 'https://tasks.googleapis.com/tasks/v1';
+const TASKS = 'openid email https://www.googleapis.com/auth/tasks';
+export const googleTasksProvider = {
+  ...googleProvider,
+  appKey: 'google_web_app',
+  deviceUrl: null,
+  verificationUrl: null,
+  authUrl: 'https://accounts.google.com/o/oauth2/v2/auth',
+  apiOrigin: 'https://tasks.googleapis.com',
+  scopes: TASKS,
+  writeScopes: TASKS,
+  async calendars(get) {
+    const list = await get(`${TASKS_API}/users/@me/lists?maxResults=100`);
+    return (list.items ?? []).filter((l) => l.id).map((l, i) => ({ remoteId: String(l.id), name: String(l.title || 'Tasks').slice(0, 24), primary: i === 0 }));
+  },
+  // Google keeps a due day as midnight UTC on that day; only the day counts.
+  async events(get, remoteId) {
+    const out = [];
+    let page = '';
+    for (let i = 0; i < 20; i++) {
+      const q = new URLSearchParams({ maxResults: '100', showCompleted: 'true', showHidden: 'true', ...(page ? { pageToken: page } : {}) });
+      const data = await get(`${TASKS_API}/lists/${encodeURIComponent(remoteId)}/tasks?${q}`);
+      for (const t of data.items ?? []) {
+        if (!t.id || t.deleted) continue;
+        const done = t.status === 'completed';
+        out.push({ remoteId: String(t.id), text: t.title, due: /^\d{4}-\d\d-\d\d/.test(t.due ?? '') ? t.due.slice(0, 10) : null, doneAt: done ? (Date.parse(t.completed) || 0) : null });
+      }
+      page = data.nextPageToken;
+      if (!page) break;
+    }
+    return out;
+  },
+  // Only what changed is sent. Opening a done task again clears when it was done.
+  async write({ call }, action, remoteId, taskId, v) {
+    const base = `${TASKS_API}/lists/${encodeURIComponent(remoteId)}/tasks`;
+    const one = `${base}/${encodeURIComponent(taskId ?? '')}`;
+    if (action === 'remove') { await call('DELETE', one); return taskId; }
+    const body = {};
+    if ('text' in v) body.title = v.text;
+    if ('due' in v) body.due = v.due ? `${v.due}T00:00:00.000Z` : null;
+    if ('done' in v) Object.assign(body, v.done ? { status: 'completed' } : { status: 'needsAction', completed: null });
+    const r = action === 'add' ? await call('POST', base, body) : await call('PATCH', one, body);
+    return r.id ? String(r.id) : taskId ?? null;
+  },
+};
+export const createGoogleTasks = (vault, opts) => createDeviceSignIn(vault, googleTasksProvider, opts);
