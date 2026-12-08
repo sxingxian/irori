@@ -20,6 +20,7 @@
   <div class="mark" data-home>irori</div>
   <nav>
    <a href="#now" data-view="now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg>Now</a>
+   <a href="#devices" data-view="devices"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></svg>Devices</a>
    <a href="#calendar" data-view="calendar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Calendar</a>
    <a href="#todo" data-view="todo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6l2 2 3-3M4 13l2 2 3-3M12 7h8M12 14h8M12 20h8"/></svg>To-do</a>
    <a href="#notes" data-view="notes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20c3-1 4-5 7-5s2 4 5 4 4-3 4-3"/><path d="M14 4l5 5-8 8H6v-5z"/></svg>Notes</a>
@@ -56,6 +57,11 @@
      </section>
     </div>
    </div>
+  </section>
+
+  <section class="view" id="v-devices" aria-labelledby="devT">
+   <div class="vh"><div><h1 id="devT">Devices</h1><p id="devSub"></p></div><div class="acts tight"><button class="pill" id="allOff" type="button" hidden>All lights off</button></div></div>
+   <div class="gl pad" id="rooms"></div>
   </section>
 
   <section class="view" id="v-todo" aria-labelledby="todoT">

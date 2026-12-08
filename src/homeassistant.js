@@ -11,6 +11,7 @@ const PONG_MS = 10_000;
 const DOWN_TELL_MS = 5 * 60_000; // admins hear about a link that has been down this long
 const MAX_ENTITIES = 5000;
 const GRACE_MS = 60_000;
+const REGISTRY_EVENTS = ['area_registry_updated', 'device_registry_updated', 'entity_registry_updated'];
 
 // An origin only: scheme, host, optional port. No user name, password, path or query.
 export function cleanUrl(raw) {
@@ -23,6 +24,9 @@ export function cleanUrl(raw) {
 export function createHomeAssistant(db, vault, { WebSocket = globalThis.WebSocket, now = () => Date.now(), timers = globalThis } = {}) {
   const config = () => JSON.parse(getSetting(db, 'ha') ?? '{}');
   const states = new Map(); // entity_id -> { state, attributes, changed }
+  let areas = new Map(), placed = new Map(); // area_id -> name; entity_id -> { area, hidden }
+  const changeFns = new Set(); // told the entity id of every change; '' when rooms change
+  let regTimer = null;
   let ws = null, state = 'off', error = null, version = null, nextId = 1, retry = 1000, downSince = null, told = false;
   let pingTimer = null, pongTimer = null, retryTimer = null;
   const waiting = new Map(); // id -> resolve
@@ -62,11 +66,44 @@ export function createHomeAssistant(db, vault, { WebSocket = globalThis.WebSocke
     if (typeof id !== 'string') return;
     if (!s) states.delete(id);
     else if (states.has(id) || states.size < MAX_ENTITIES) states.set(id, { state: String(s.state ?? ''), attributes: s.attributes ?? {}, changed: Date.parse(s.last_changed) || now() });
+    else return;
+    changed(id);
+  }
+  const changed = (id) => { for (const fn of changeFns) { try { fn(id); } catch {} } };
+
+  // Rooms come from Home Assistant's areas. A device's own area wins over the hub it hangs off;
+  // an entity's own area wins over its device's. Reading the registries needs no admin token;
+  // if they are refused anyway, every device still shows, just without a room.
+  async function loadRooms() {
+    try {
+      const [a, d, e] = await Promise.all(['area', 'device', 'entity'].map((r) => send({ type: `config/${r}_registry/list` })));
+      const devs = new Map((Array.isArray(d) ? d : []).map((x) => [x.id, x]));
+      const areaOf = (dev) => dev?.area_id ?? devs.get(dev?.via_device_id)?.area_id ?? null;
+      areas = new Map((Array.isArray(a) ? a : []).map((x) => [x.area_id, String(x.name ?? '').slice(0, 60)]));
+      placed = new Map((Array.isArray(e) ? e : []).map((x) => [x.entity_id, {
+        area: x.area_id ?? areaOf(devs.get(x.device_id)),
+        hidden: !!(x.hidden_by || x.disabled_by || x.entity_category),
+      }]));
+    } catch { areas = new Map(); placed = new Map(); }
+    changed('');
   }
 
+  // What the hub shows: every entity Home Assistant hasn't hidden, with its room's name.
+  function entities() {
+    const out = [];
+    for (const [id, s] of states) {
+      const p = placed.get(id);
+      if (p?.hidden) continue;
+      out.push({ id, state: s.state, attributes: s.attributes, room: (p?.area && areas.get(p.area)) || null });
+    }
+    return out;
+  }
+  const call = (domain, service, data = {}, entityIds = []) =>
+    send({ type: 'call_service', domain, service, service_data: data, target: { entity_id: entityIds } });
+
   function stopTimers() {
-    timers.clearInterval(pingTimer); timers.clearTimeout(pongTimer); timers.clearTimeout(retryTimer);
-    pingTimer = pongTimer = retryTimer = null;
+    timers.clearInterval(pingTimer); timers.clearTimeout(pongTimer); timers.clearTimeout(retryTimer); timers.clearTimeout(regTimer);
+    pingTimer = pongTimer = retryTimer = regTimer = null;
   }
 
   function close() {
@@ -110,6 +147,8 @@ export function createHomeAssistant(db, vault, { WebSocket = globalThis.WebSocke
           const all = await send({ type: 'get_states' });
           states.clear();
           for (const s of Array.isArray(all) ? all.slice(0, MAX_ENTITIES) : []) onState({ entity_id: s.entity_id, new_state: s });
+          for (const t of REGISTRY_EVENTS) send({ type: 'subscribe_events', event_type: t }).catch(() => {});
+          await loadRooms();
           set('connected');
           pingTimer = timers.setInterval(() => {
             pongTimer = timers.setTimeout(() => { set('unreachable', 'ha_timeout'); later(); }, PONG_MS);
@@ -144,7 +183,7 @@ export function createHomeAssistant(db, vault, { WebSocket = globalThis.WebSocke
     close();
     vault.remove(TOKEN);
     setSetting(db, 'ha', '{}');
-    states.clear();
+    states.clear(); areas = new Map(); placed = new Map();
     version = null; downSince = null;
     set('off');
   }
@@ -152,6 +191,7 @@ export function createHomeAssistant(db, vault, { WebSocket = globalThis.WebSocke
   return {
     start: () => { if (config().url) connect(); },
     stop: close,
-    status, health, save, remove,
+    status, health, save, remove, entities, call,
+    onChange: (fn) => { changeFns.add(fn); return () => changeFns.delete(fn); },
   };
 }
