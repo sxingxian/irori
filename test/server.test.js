@@ -422,6 +422,9 @@ test('email settings are for admins, and the password never comes back', async (
   assert.deepEqual(c.contacts.find((x) => x.id === sam.id), { id: sam.id, email: 'sam@example.com', notifyEmail: true, telegram: null });
   assert.equal((await call('POST', `/api/members/${sam.id}/telegram`, {}, cookie)).error, 'telegram_not_set_up');
   assert.equal((await call('PUT', '/api/notify/telegram', { token: 'nope', on: true }, cookie)).error, 'telegram_bad_token');
+  assert.equal((await call('PUT', '/api/notify/rules', { quiet: { on: true, from: '9pm', to: '07:00' } }, cookie)).error, 'bad_quiet_hours');
+  const ruled = await call('PUT', '/api/notify/rules', { kinds: { lockout: { telegram: false } }, quiet: { on: true, from: '22:00', to: '07:00' } }, cookie);
+  assert.deepEqual([ruled.rules.kinds[0].email, ruled.rules.kinds[0].telegram, ruled.rules.quiet.on], [true, false, true]);
   assert.ok(!(await get('/api/me', cookie)).members.some((m) => 'email' in m), 'addresses stay off the member list');
   await call('POST', '/api/profile', { to: 'household' }, cookie);
   assert.equal((await get('/api/notify', cookie)).error, 'admin_required');

@@ -7,7 +7,7 @@
 // title and short text are sent, as plain text.
 import { randomInt } from 'node:crypto';
 import { getSetting, setSetting } from './db.js';
-import { addSink, outbox, recipients } from './notify.js';
+import { addSink, allowed, outbox, recipients } from './notify.js';
 
 const TOKEN = 'telegram_token';
 const TOKEN_FORMAT = /^(\d{5,16}):[A-Za-z0-9_-]{30,60}$/;
@@ -128,7 +128,7 @@ export function createTelegram(db, vault, { fetch = globalThis.fetch, now = () =
   const send = ({ chat, text }) => call('sendMessage', { chat_id: chat, text, disable_web_page_preview: true });
   const out = outbox(send, (code) => record(code === 'send_failed' ? 'telegram_failed' : code === 'too_many' ? 'telegram_too_many' : code), { now });
   addSink(db, (n) => {
-    if (!config().on) return;
+    if (!config().on || !allowed(db, n, 'telegram', now())) return;
     for (const { telegram_chat: chat } of recipients(db, n, 'telegram_chat IS NOT NULL')) {
       out.push({ chat, text: `${n.level === 'alert' ? '⚠ ' : ''}${n.title}\n${n.body}\n\n${homeName()}`.slice(0, 1000) });
     }

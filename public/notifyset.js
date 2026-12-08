@@ -6,6 +6,7 @@ const SAY = {
   smtp_bad_server: 'Type the mail server’s name, like smtp.gmail.com.',
   smtp_bad_port: 'Use a port from 1 to 65535. Most providers use 587 or 465.',
   smtp_bad_user: 'That user name or password is too long.',
+  bad_quiet_hours: 'Pick two different times for quiet hours.',
   bad_email: 'That doesn’t look like an email address.',
   no_email: 'Add your own email in Members first. The test goes to you.',
   smtp_not_set_up: 'Save the mail server first.',
@@ -63,7 +64,27 @@ export async function loadNotify(refused) {
   contacts = r.contacts;
   showMail(r.email);
   showTg(r.telegram);
+  showRules(r.rules);
   fillContact();
+}
+
+function showRules(r) {
+  $('#ruleList').innerHTML = r.kinds.map((k) => `<div class="r rule"><div class="txt">${esc(k.name)}<small>To ${esc(k.to)}${k.critical ? ' · ignores quiet hours' : ''}</small></div>
+   <div class="tabs" role="group" aria-label="${esc(k.name)}: where it goes"><button class="pill" type="button" aria-pressed="true" disabled>App</button>${['email', 'telegram'].map((c) => `<button class="pill" type="button" data-rule="${esc(k.kind)}.${c}" aria-pressed="${k[c]}">${c === 'email' ? 'Email' : 'Telegram'}</button>`).join('')}</div></div>`).join('');
+  $('#quietOn').setAttribute('aria-checked', r.quiet.on);
+  $('#quietFrom').value = r.quiet.from;
+  $('#quietTo').value = r.quiet.to;
+}
+
+async function saveRules() {
+  const kinds = {};
+  for (const b of document.querySelectorAll('#ruleList [data-rule]')) {
+    const [kind, c] = b.dataset.rule.split('.');
+    (kinds[kind] ??= {})[c] = b.getAttribute('aria-pressed') === 'true';
+  }
+  const r = await call('PUT', '/api/notify/rules', { kinds, quiet: { on: isOn($('#quietOn')), from: $('#quietFrom').value, to: $('#quietTo').value } });
+  if (r.status === 200) { showRules(r.rules); toast('Saved.'); }
+  else if (r.error !== 'admin_required') toast(say(r.error));
 }
 
 function showTg(t) {
@@ -179,6 +200,12 @@ export function startNotifySettings() {
     if (act) tgAction(act);
   });
   $('#tgOn').addEventListener('click', (e) => flip(e.currentTarget));
+  $('#quietOn').addEventListener('click', (e) => flip(e.currentTarget));
+  $('#ruleList').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-rule]');
+    if (b) b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true');
+  });
+  $('#ruleForm').addEventListener('submit', (e) => { e.preventDefault(); saveRules(); });
   $('#tgForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     if (await saveTg()) toast('Telegram settings saved.');

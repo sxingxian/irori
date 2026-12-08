@@ -3,7 +3,7 @@
 // Addresses are for admins only: they never go to the screens that list members.
 // Only new notices are emailed, never repeats, and at most 30 an hour (notify.js outbox).
 import { getSetting, setSetting } from './db.js';
-import { addSink, outbox, recipients } from './notify.js';
+import { addSink, allowed, outbox, recipients } from './notify.js';
 import { EMAIL, HOST, sendMail } from './smtp.js';
 
 const PASSWORD = 'smtp_password';
@@ -58,7 +58,7 @@ export function createEmail(db, vault, { send = sendMail, now = () => Date.now()
 
   const out = outbox((j) => sendOne(j.to, j.subject, j.text), (code) => record(code === 'send_failed' ? 'smtp_failed' : code === 'too_many' ? 'smtp_too_many' : code), { now });
   addSink(db, (n) => {
-    if (!config().on) return;
+    if (!config().on || !allowed(db, n, 'email', now())) return;
     for (const { email: to } of recipients(db, n, 'notify_email = 1 AND email IS NOT NULL')) {
       out.push({ to, subject: `${homeName()}: ${n.level === 'alert' ? 'Alert: ' : ''}${n.title}`, text: `${n.title}\n\n${n.body}\n\n${homeName()}, from irori. Change what you get in Settings on the hub.` });
     }

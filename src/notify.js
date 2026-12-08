@@ -3,6 +3,9 @@
 // what the person using it may see, and the Household screen only what's for everyone, so a private
 // notice never shows on the shared screen. The same thing again within an hour becomes one notice with a
 // count, so a flapping sensor can't fill the list.
+import { getSetting, setSetting } from './db.js';
+import { homeClock } from './oauthdevice.js';
+
 const KEEP_MS = 30 * 24 * 3600_000;
 const MAX = 500;
 const PAGE = 8;
@@ -39,6 +42,47 @@ export function notify(db, { kind, title, body = '', level = 'info', to = 'every
   }
   for (const fn of listeners) { try { fn(); } catch {} }
   return id;
+}
+
+// What goes where. Every kind of notice is always in the app; each kind also has its own channels that
+// leave the house. Kinds arrive with the feature that sends them. Critical kinds ignore quiet hours.
+export const KINDS = {
+  lockout: { name: 'Wrong PIN on a keypad', to: 'admins', email: true, telegram: true },
+  sync: { name: 'A linked account needs signing in again', to: 'its owner, or admins for the household’s', email: true, telegram: false },
+};
+const CHANNELS = ['email', 'telegram'];
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+const HOME_TZ = process.env.IRORI_TZ || Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+export function rules(db) {
+  const saved = JSON.parse(getSetting(db, 'notify_rules') ?? '{}');
+  const quiet = JSON.parse(getSetting(db, 'quiet_hours') ?? '{"on":false,"from":"22:00","to":"07:00"}');
+  return {
+    kinds: Object.entries(KINDS).map(([kind, k]) => ({ kind, name: k.name, to: k.to, critical: !!k.critical, ...Object.fromEntries(CHANNELS.map((c) => [c, saved[kind]?.[c] ?? k[c]])) })),
+    quiet,
+  };
+}
+
+// Only known kinds and channels are kept; anything else in the body is ignored, and a kind or channel
+// left out keeps what it had.
+export function saveRules(db, body = {}) {
+  const q = body.quiet ?? {};
+  if (!TIME.test(q.from ?? '') || !TIME.test(q.to ?? '') || q.from === q.to) return 'bad_quiet_hours';
+  const kinds = {};
+  for (const k of rules(db).kinds) kinds[k.kind] = Object.fromEntries(CHANNELS.map((c) => [c, typeof body.kinds?.[k.kind]?.[c] === 'boolean' ? body.kinds[k.kind][c] : k[c]]));
+  setSetting(db, 'notify_rules', JSON.stringify(kinds));
+  setSetting(db, 'quiet_hours', JSON.stringify({ on: q.on === true, from: q.from, to: q.to }));
+  return null;
+}
+
+// Whether a channel that leaves the house may carry this notice now. Quiet hours hold back all but
+// critical kinds; the notice is still in the app.
+export function allowed(db, n, channel, now = Date.now(), tz = HOME_TZ) {
+  const r = rules(db), k = r.kinds.find((x) => x.kind === n.kind);
+  if (k && !k[channel]) return false;
+  if (!r.quiet.on || k?.critical) return true;
+  const t = homeClock(now, tz).time, { from, to } = r.quiet;
+  return !(from < to ? t >= from && t < to : t >= from || t < to);
 }
 
 // The members a notice is for, for channels that leave the house. `having` picks those who use the channel.

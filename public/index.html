@@ -258,6 +258,22 @@
       </form>
       </div>
      </div>
+     <div class="set2">
+      <div>
+       <h2 class="h2gap">What goes where</h2>
+       <p class="meta">Every notice shows in the app. Pick which kinds also go out by email and Telegram, to the people they’re for.</p>
+      </div>
+      <form id="ruleForm">
+       <div class="rows h2gap" id="ruleList"></div>
+       <h3>Quiet hours</h3>
+       <div class="r"><div class="txt">Quiet hours<small>Email and Telegram stay silent. Notices still show in Alerts.</small></div><button class="switch" type="button" role="switch" aria-checked="false" aria-label="Quiet hours" id="quietOn"></button></div>
+       <div class="times">
+        <div><label class="lbl" for="quietFrom">From</label><input class="f num" id="quietFrom" type="time" required></div>
+        <div><label class="lbl" for="quietTo">Until</label><input class="f num" id="quietTo" type="time" required></div>
+       </div>
+       <div class="acts"><button class="pill solid" type="submit">Save</button></div>
+      </form>
+     </div>
     </section>
 
     <section class="gl pad st" data-panel="display" aria-labelledby="dispT">

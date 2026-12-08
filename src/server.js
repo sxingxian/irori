@@ -1,6 +1,6 @@
 import { contacts, createEmail, setContact } from './email.js';
 import { createTelegram } from './telegram.js';
-import { markRead, noticesFor, notify, onNotice, unreadFor } from './notify.js';
+import { markRead, noticesFor, notify, onNotice, rules, saveRules, unreadFor } from './notify.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { isIP } from 'node:net';
@@ -567,7 +567,14 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
 
     // Notices by email and Telegram: the home's mail server and bot, a test to yourself, and each member's
     // address and linked Telegram.
-    if (route === 'GET /api/notify') return send(res, 200, { email: email.status(), telegram: telegram.status(), contacts: contacts(db) });
+    if (route === 'GET /api/notify') return send(res, 200, { email: email.status(), telegram: telegram.status(), rules: rules(db), contacts: contacts(db) });
+    if (route === 'PUT /api/notify/rules') {
+      const problem = saveRules(db, await readJson(req));
+      if (problem) return send(res, 422, { error: problem });
+      const q = rules(db).quiet;
+      audit(db, by, `Changed what goes where${q.on ? ` (quiet ${q.from}–${q.to})` : ''}`);
+      return send(res, 200, { rules: rules(db) });
+    }
     if (route === 'PUT /api/notify/telegram') {
       const body = await readJson(req);
       const r = await telegram.save(body);
