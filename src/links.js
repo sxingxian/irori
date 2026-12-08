@@ -1,6 +1,7 @@
 // Calendars linked from outside by their published ICS link (Google's secret address, Outlook's published
 // calendar, iCloud's public calendar). Read-only. The link is a password in all but name, so it is sealed
 // in the vault and never sent back to a screen.
+import { syncFailed } from './notify.js';
 import { cleanLink, fetchText } from './fetchsafe.js';
 import { readIcs } from './ics.js';
 import { createGoogle } from './google.js';
@@ -190,11 +191,12 @@ export function createLinks(db, vault, { fetch = fetchText, tz = HOME_TZ, now = 
   async function sync(id) {
     const c = db.prepare(`SELECT * FROM calendars c WHERE c.id = ? AND ${LINKED}`).get(id);
     if (!c) return { error: 'not_found' };
-    if (vault.locked) { db.prepare('UPDATE calendars SET sync_error = ? WHERE id = ?').run('vault_locked', id); return { error: 'vault_locked' }; }
+    const failed = (code) => { syncFailed(db, 'calendars', c, code); return { error: code }; };
+    if (vault.locked) return failed('vault_locked');
     if (c.kind !== 'ics') {
       const got = await pullAccount(c);
       if (!db.prepare('SELECT 1 FROM calendars WHERE id = ?').get(id)) return { error: 'not_found' };
-      if (got.error) { db.prepare('UPDATE calendars SET sync_error = ? WHERE id = ?').run(got.error, id); return { error: got.error }; }
+      if (got.error) return failed(got.error);
       store(id, got.events, null);
       return { ok: true };
     }
@@ -203,7 +205,7 @@ export function createLinks(db, vault, { fetch = fetchText, tz = HOME_TZ, now = 
     const fresh = c.synced_at && now() - c.synced_at < 86_400_000;
     const got = link ? await pull(link, fresh ? c.etag : null) : { error: 'link_refused' };
     if (!db.prepare('SELECT 1 FROM calendars WHERE id = ?').get(id)) return { error: 'not_found' }; // removed while fetching
-    if (got.error) { db.prepare('UPDATE calendars SET sync_error = ? WHERE id = ?').run(got.error, id); return { error: got.error }; }
+    if (got.error) return failed(got.error);
     if (got.notModified) db.prepare('UPDATE calendars SET synced_at = ?, sync_error = NULL WHERE id = ?').run(now(), id);
     else store(id, got.events, got.etag);
     return { ok: true };

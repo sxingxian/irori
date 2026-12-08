@@ -1,3 +1,4 @@
+import { markRead, noticesFor, notify, onNotice, unreadFor } from './notify.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { isIP } from 'node:net';
@@ -127,10 +128,13 @@ async function signedInPage(res, provider, q) {
     { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
 }
 
+const MAX_STREAMS = 50; // open notice streams across all screens
+
 export function createHub({ db, weather, vault, links = createLinks(db, vault), listLinks = createListLinks(db, vault), noteLinks = createNoteLinks(db, vault), publicDir, allowedHosts = [] }) {
   publicDir = resolve(publicDir);
   const passkeys = createPasskeys(db);
   const homeName = () => getSetting(db, 'home_name') ?? 'irori';
+  const streams = new Set();
 
   async function api(req, res, path, query) {
     const token = readCookie(req);
@@ -140,7 +144,10 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
     if (session?.slid) res.setHeader('set-cookie', sessionCookie(req, token, SESSION_MS / 1000));
     // A pause is worth a line in the log; single wrong tries are not.
     const failed = (result) => {
-      if (result.justLocked) audit(db, 'Someone', `Wrong PIN ${MAX_TRIES} times. Every keypad paused for ${result.retryAfter} s`);
+      if (result.justLocked) {
+        audit(db, 'Someone', `Wrong PIN ${MAX_TRIES} times. Every keypad paused for ${result.retryAfter} s`);
+        notify(db, { kind: 'lockout', level: 'alert', to: 'admins', key: 'lockout', title: `Wrong PIN ${MAX_TRIES} times`, body: `Every keypad paused for ${result.retryAfter} s. If that wasn’t someone at home, check Settings, Security.` });
+      }
       return pinFailure(res, result);
     };
 
@@ -292,6 +299,25 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
     }
 
     if (route === 'GET /api/weather') return send(res, 200, weather.get());
+
+    // Notices for whoever is using this screen. The live stream only says "something changed";
+    // the screen then asks, as itself, so a stream never carries a notice to the wrong person.
+    if (route === 'GET /api/notices') return send(res, 200, noticesFor(db, who.profile, Number(query.get('page'))));
+    if (route === 'POST /api/notices/read') {
+      markRead(db, who.profile, (await readJson(req)).ids);
+      return send(res, 200, { unread: unreadFor(db, who.profile) });
+    }
+    if (route === 'GET /api/notices/live') {
+      if (streams.size >= MAX_STREAMS) return send(res, 503, { error: 'busy' });
+      res.writeHead(200, { ...HEADERS, 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
+      res.write('retry: 5000\n\n');
+      const ping = () => res.write('data: changed\n\n');
+      const beat = setInterval(() => res.write(': still here\n\n'), 25_000);
+      const stop = onNotice(ping);
+      streams.add(res);
+      req.on('close', () => { clearInterval(beat); stop(); streams.delete(res); });
+      return;
+    }
 
     // Own-accounts mode: an adult opens their own linked calendars with their own PIN, without being an admin.
     if (route === 'POST /api/self') {
