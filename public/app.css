@@ -290,3 +290,22 @@ body.back{display:grid;place-items:center;min-height:100vh;padding:24px}body.bac
 .r.unread .txt{font-weight:500}.r.unread .tag{color:var(--ink)}
 @media (max-width:760px){.bell{margin-top:0;width:72px;min-height:52px;font-size:10.5px}}
 @media (max-width:760px){.hchip{margin-top:0;width:64px;font-size:10.5px}.hchip:not(.bad){display:none}}
+/* Devices: rooms of tiles. The whole tile is one button; the climate − and + sit above it. */
+.room{display:grid;grid-template-columns:200px minmax(0,1fr);gap:18px;padding:18px 0}.room+.room{border-top:1px solid var(--step2)}
+.room h2{font-size:22px;padding-top:12px;overflow-wrap:anywhere}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}
+.tile{min-height:132px;border-radius:22px;padding:16px;display:flex;flex-direction:column;justify-content:space-between;background:var(--step);position:relative}
+.tile:hover{background:var(--step2)}
+.tile .tap{position:absolute;inset:0;border-radius:inherit;background:none}
+.tile .tap:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.tile .nm{font-size:16px;font-weight:500;letter-spacing:-.01em;overflow-wrap:anywhere}
+.tile .st{font-size:14px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tile>svg{width:22px;height:22px;color:var(--mute)}
+.tile.on{background:var(--lamp);color:var(--lampink)}.tile.on .st,.tile.on>svg{color:var(--lampink);opacity:.72}
+.tile.alert .st{color:var(--alert);font-weight:500}
+.tmp{display:flex;align-items:center;gap:8px}
+.tmp b{font-size:30px;font-weight:400;letter-spacing:-.03em;font-variant-numeric:tabular-nums;flex:1}
+.tmp button{position:relative;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:rgba(0,0,0,.08);font-size:20px;color:inherit}
+@media (max-width:760px){.room{grid-template-columns:minmax(0,1fr);gap:10px}.room h2{padding-top:0}.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+/* Small phones: eight places in the bottom bar share the width evenly. */
+@media (max-width:430px){.rail nav{flex:1;min-width:0}.rail a{width:auto;flex:1 1 0;min-width:0;font-size:9.5px;letter-spacing:-.01em}.rail .bell,.rail .prof{width:48px;font-size:9.5px}}

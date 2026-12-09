@@ -61,6 +61,7 @@ export function startNotices() {
   live = new EventSource('/api/notices/live');
   live.onmessage = () => { refresh(); health(); };
   health();
+  return live;
 }
 
 // The health chip: shown once Home Assistant is linked, "All OK" or what needs someone.

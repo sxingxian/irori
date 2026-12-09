@@ -2,6 +2,7 @@ import { contacts, createEmail, setContact } from './email.js';
 import { createTelegram } from './telegram.js';
 import { createWebPush } from './webpush.js';
 import { createHomeAssistant } from './homeassistant.js';
+import { devicesFor, DOMAINS, domainsFor, plan } from './devices.js';
 import { markRead, noticesFor, notify, onNotice, rules, saveRules, unreadFor } from './notify.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -311,6 +312,42 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
     // Health for the chip on every screen: only whether things are up, never addresses or keys.
     if (route === 'GET /api/health') return send(res, 200, { ha: ha.health() });
 
+    // Devices: each role sees and controls only its own kinds of device (src/devices.js).
+    // Unlocking, and opening a garage door or gate, ask the person's own PIN again, and are logged.
+    if (path === '/api/devices' || path.startsWith('/api/devices/')) {
+      const role = who.profile.role;
+      if (!domainsFor(role).length) return send(res, 403, { error: 'not_allowed' });
+      const mine = devicesFor(ha, role);
+      if (route === 'GET /api/devices') return send(res, 200, { ha: ha.health(), devices: mine });
+      const HA_STATUS = { ha_down: 503, ha_timeout: 504, ha_refused: 502 };
+      const run = async (domain, service, data, ids) => {
+        try { await ha.call(domain, service, data, ids); return null; } catch (err) { return err.code ?? 'ha_refused'; }
+      };
+      if (route === 'POST /api/devices/lights-off') {
+        const on = mine.filter((d) => d.kind === 'light' && d.state === 'on').map((d) => d.id);
+        const problem = on.length ? await run('light', 'turn_off', {}, on) : null;
+        return problem ? send(res, HA_STATUS[problem] ?? 502, { error: problem }) : send(res, 200, { off: on.length });
+      }
+      const one = path.match(/^\/api\/devices\/([a-z_]{1,40}\.[a-z0-9_]{1,200})$/);
+      const t = one && req.method === 'POST' ? mine.find((d) => d.id === one[1]) : null;
+      if (!t) return send(res, 404, { error: 'not_found' });
+      const body = await readJson(req);
+      const p = plan(t, body.do, body.value);
+      if (p.error) return send(res, 422, { error: p.error });
+      const said = { unlock: 'Unlocked', lock: 'Locked', open: 'Opened', close: 'Closed' }[body.do];
+      const logged = t.kind === 'lock' || (t.kind === 'cover' && t.bigDoor && said);
+      if (p.pin) {
+        const me = who.profile.kind === 'member' && HAS_PIN(who.profile.role) ? getMember(db, who.profile.id) : null;
+        if (!me?.pin_hash) return send(res, 403, { error: 'not_allowed' });
+        const result = await checkPin(db, body.pin, [me]);
+        if (!result.ok) return failed(result);
+      }
+      const problem = await run(p.domain, p.service, p.data, [t.id]);
+      if (problem) return send(res, HA_STATUS[problem] ?? 502, { error: problem });
+      if (logged) audit(db, who.profile.name, `${said} ${t.name}`);
+      return send(res, 200, {});
+    }
+
     // Notices for whoever is using this screen. The live stream only says "something changed";
     // the screen then asks, as itself, so a stream never carries a notice to the wrong person.
     if (route === 'GET /api/notices') return send(res, 200, noticesFor(db, who.profile, Number(query.get('page'))));
@@ -342,8 +379,14 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       const ping = () => res.write('data: changed\n\n');
       const beat = setInterval(() => res.write(': still here\n\n'), 25_000);
       const stop = onNotice(ping);
+      // Device changes get their own event, at most a few a second, and only for kinds a screen can show.
+      let soon = null;
+      const stopDevices = ha.onChange((id) => {
+        if (soon || (id && !DOMAINS.includes(id.slice(0, id.indexOf('.'))))) return;
+        soon = setTimeout(() => { soon = null; res.write('event: devices\ndata: changed\n\n'); }, 300);
+      });
       streams.add(res);
-      req.on('close', () => { clearInterval(beat); stop(); streams.delete(res); });
+      req.on('close', () => { clearInterval(beat); clearTimeout(soon); stop(); stopDevices(); streams.delete(res); });
       return;
     }
 

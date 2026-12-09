@@ -27,8 +27,11 @@ function fakeHA({ token = 'good-token', up = true } = {}) {
       this.sent.push(m);
       queueMicrotask(() => {
         if (m.type === 'auth') this.say(m.access_token === token ? { type: 'auth_ok', ha_version: '2026.12.0' } : { type: 'auth_invalid', message: 'Invalid access token' });
-        else if (m.type === 'subscribe_events') this.say({ id: m.id, type: 'result', success: true, result: null });
         else if (m.type === 'get_states') this.say({ id: m.id, type: 'result', success: true, result: ha.states });
+        else if (m.type.startsWith('config/')) {
+          const r = ha.registry?.[m.type.split('/')[1].replace('_registry', '')];
+          this.say(r ? { id: m.id, type: 'result', success: true, result: r } : { id: m.id, type: 'result', success: false, error: { code: 'unauthorized' } });
+        } else if (m.type !== 'ping') this.say({ id: m.id, type: 'result', success: !ha.refuse, result: null });
       });
     }
     close() { this.readyState = 3; }
@@ -74,7 +77,7 @@ test('links with the token, keeps states live, and tells admins when the token i
   assert.equal(st.version, '2026.12.0');
   assert.ok(!JSON.stringify(st).includes('good-token'), 'the token never goes back to a screen');
   assert.equal(link.health(), 'ok');
-  assert.deepEqual(ha.sockets[0].sent.map((m) => m.type), ['auth', 'subscribe_events', 'get_states'], 'subscribed before reading, so nothing is missed');
+  assert.deepEqual(ha.sockets[0].sent.slice(0, 3).map((m) => m.type), ['auth', 'subscribe_events', 'get_states'], 'subscribed before reading, so nothing is missed');
 
   ha.sockets[0].say({ type: 'event', event: { event_type: 'state_changed', data: { entity_id: 'switch.fan', new_state: { state: 'off', attributes: {} } } } });
   assert.equal(link.status().entities, 3);
