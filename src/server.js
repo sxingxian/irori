@@ -4,6 +4,7 @@ import { createWebPush } from './webpush.js';
 import { createHomeAssistant } from './homeassistant.js';
 import { devicesFor, DOMAINS, domainsFor, plan } from './devices.js';
 import { isSafety, needsFor, sensorsFor } from './sensors.js';
+import { createAddDevice } from './adddevice.js';
 import { markRead, noticesFor, notify, onNotice, rules, saveRules, unreadFor } from './notify.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -145,6 +146,7 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
   push ??= createWebPush(db, vault, { homeName });
   ha ??= createHomeAssistant(db, vault);
   ha.start();
+  const adder = createAddDevice(ha);
   // Smoke, gas or water: everyone hears, quiet hours or not. Only a change to "on" counts, not the
   // first reading after the hub connects; the Needs you card shows those.
   ha.onChange((id, was, now) => {
@@ -654,6 +656,39 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       if (error) return send(res, 422, { error });
       audit(db, by, `Added ${member.name} as ${ROLE_WORD[member.role]}`);
       return send(res, 201, { member, members: listMembers(db) });
+    }
+
+    // Adding devices (src/adddevice.js). Setup codes go to Home Assistant once and are never logged.
+    if (path.startsWith('/api/adddevice')) {
+      const ADD_STATUS = { not_found: 404, ha_down: 503, ha_timeout: 504, ha_refused: 502, ha_gone: 404, ha_not_admin: 403, matter_failed: 502 };
+      const reply = (r, ok = 200) => (r.error ? send(res, ADD_STATUS[r.error] ?? 422, { error: r.error }) : send(res, ok, r));
+      const flow = path.match(/^\/api\/adddevice\/flow\/([0-9a-f]{32})$/);
+      const dev = path.match(/^\/api\/adddevice\/device\/([0-9a-f]{8,64})$/);
+      try {
+        if (route === 'GET /api/adddevice') return reply(await adder.ways());
+        if (route === 'POST /api/adddevice/matter') {
+          const r = await adder.matter((await readJson(req)).code);
+          if (!r.error) audit(db, by, 'Added a Matter device');
+          return reply(r);
+        }
+        if (route === 'POST /api/adddevice/zigbee') {
+          const r = await adder.zigbee();
+          if (!r.error) audit(db, by, 'Let new Zigbee devices join for 2 minutes');
+          return reply(r);
+        }
+        if (flow) {
+          const r = await adder.step(flow[1], req.method === 'POST' ? (await readJson(req)).answers : undefined);
+          if (r.done) audit(db, by, `Added ${r.title || 'a device'} (${r.brand})`);
+          return reply(r);
+        }
+        if (route === 'GET /api/adddevice/new') return reply(await adder.added());
+        if (dev && req.method === 'PUT') {
+          const r = await adder.place(dev[1], await readJson(req));
+          if (!r.error) audit(db, by, `Named a new device ${r.name}`);
+          return reply(r);
+        }
+      } catch (e) { return reply({ error: ADD_STATUS[e.code] ? e.code : 'ha_refused' }); }
+      return send(res, 404, { error: 'not_found' });
     }
 
     // Home Assistant: the address and token. The token is write-only.

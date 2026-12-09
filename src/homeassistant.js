@@ -27,7 +27,7 @@ export function createHomeAssistant(db, vault, { WebSocket = globalThis.WebSocke
   let areas = new Map(), placed = new Map(); // area_id -> name; entity_id -> { area, hidden }
   const changeFns = new Set(); // told (entity id, old state, new state) of every change; '' when rooms change
   let regTimer = null;
-  let ws = null, state = 'off', error = null, version = null, nextId = 1, retry = 1000, downSince = null, told = false;
+  let ws = null, state = 'off', error = null, version = null, admin = false, nextId = 1, retry = 1000, downSince = null, told = false;
   let pingTimer = null, pongTimer = null, retryTimer = null;
   const waiting = new Map(); // id -> resolve
   let firstAuth = null; // resolves once the next connection is in or refused
@@ -42,7 +42,7 @@ export function createHomeAssistant(db, vault, { WebSocket = globalThis.WebSocke
 
   function status() {
     const c = config();
-    return { url: c.url ?? null, tokenSaved: vault.peek(TOKEN).saved, state, error, version, entities: states.size, downSince };
+    return { url: c.url ?? null, tokenSaved: vault.peek(TOKEN).saved, state, error, version, admin, entities: states.size, downSince };
   }
   // What every screen may know: only whether the link is up. A minute's grace covers restarts.
   const health = () => {
@@ -51,12 +51,12 @@ export function createHomeAssistant(db, vault, { WebSocket = globalThis.WebSocke
     return state === 'bad_token' || (downSince && now() - downSince > GRACE_MS) ? 'down' : 'ok';
   };
 
-  function send(msg) {
+  function send(msg, ms = 15_000) {
     if (ws?.readyState !== 1) return Promise.reject(Object.assign(new Error('ha_down'), { code: 'ha_down' }));
     const id = nextId++;
     ws.send(JSON.stringify({ ...msg, id }));
     return new Promise((resolve, reject) => {
-      const t = timers.setTimeout(() => { waiting.delete(id); reject(Object.assign(new Error('ha_timeout'), { code: 'ha_timeout' })); }, 15_000);
+      const t = timers.setTimeout(() => { waiting.delete(id); reject(Object.assign(new Error('ha_timeout'), { code: 'ha_timeout' })); }, ms);
       waiting.set(id, (m) => { timers.clearTimeout(t); waiting.delete(id); m.success === false ? reject(Object.assign(new Error('ha_refused'), { code: 'ha_refused' })) : resolve(m.result); });
     });
   }
@@ -98,6 +98,19 @@ export function createHomeAssistant(db, vault, { WebSocket = globalThis.WebSocke
       if (p?.hidden) continue;
       out.push({ id, state: s.state, attributes: s.attributes, changed: s.changed, device: p?.device ?? null, room: (p?.area && areas.get(p.area)) || null });
     }
+    return out;
+  }
+  // Home Assistant's REST API, for the few things its WebSocket doesn't offer (config flow steps).
+  async function rest(method, path, body) {
+    const url = config().url, token = vault.locked ? null : vault.get(TOKEN);
+    if (!url || !token || state !== 'connected') throw Object.assign(new Error('ha_down'), { code: 'ha_down' });
+    let r;
+    try {
+      r = await fetch(url + path, { method, redirect: 'error', signal: AbortSignal.timeout(60_000), headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+    } catch { throw Object.assign(new Error('ha_timeout'), { code: 'ha_timeout' }); }
+    const out = await r.json().catch(() => null);
+    if (r.status === 401 || r.status === 403) throw Object.assign(new Error('ha_not_admin'), { code: 'ha_not_admin' });
+    if (!r.ok) throw Object.assign(new Error('ha_refused'), { code: r.status === 404 ? 'ha_gone' : 'ha_refused', ha: out?.message });
     return out;
   }
   const call = (domain, service, data = {}, entityIds = []) =>
@@ -151,6 +164,7 @@ export function createHomeAssistant(db, vault, { WebSocket = globalThis.WebSocke
           for (const s of Array.isArray(all) ? all.slice(0, MAX_ENTITIES) : []) onState({ entity_id: s.entity_id, new_state: s });
           for (const t of REGISTRY_EVENTS) send({ type: 'subscribe_events', event_type: t }).catch(() => {});
           await loadRooms();
+          admin = await send({ type: 'auth/current_user' }).then((u) => u?.is_admin === true, () => false);
           set('connected');
           pingTimer = timers.setInterval(() => {
             pongTimer = timers.setTimeout(() => { set('unreachable', 'ha_timeout'); later(); }, PONG_MS);
@@ -193,7 +207,7 @@ export function createHomeAssistant(db, vault, { WebSocket = globalThis.WebSocke
   return {
     start: () => { if (config().url) connect(); },
     stop: close,
-    status, health, save, remove, entities, call,
+    status, health, save, remove, entities, call, send, rest,
     onChange: (fn) => { changeFns.add(fn); return () => changeFns.delete(fn); },
   };
 }
