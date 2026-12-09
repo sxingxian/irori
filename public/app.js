@@ -5,7 +5,7 @@ import { startTodos, todosFor, showTodos } from './todos.js';
 import { startNotes, notesFor, showNotes } from './notes.js';
 import { startNotices, noticesFor } from './notices.js';
 import { startPush } from './push.js';
-import { startDevices, devicesFor, showDevices } from './devices.js';
+import { startDevices, devicesFor, showDevices, openHealth, loadNeeds } from './devices.js';
 import { $, api, pad, toast, wrongPin, MESSAGES, askNewPin, PASSKEY, getPasskey, passkeysWork, setPasskeysHere, showHomeName } from './ui.js';
 
 const SETUP_PIN = '8888';
@@ -67,6 +67,7 @@ function route() {
   }
   for (const v of document.querySelectorAll('.view')) v.classList.toggle('on', v.id === `v-${view}`);
   if (view === 'devices' && view !== shownView) showDevices();
+  if (view === 'now' && shownView && view !== shownView) loadNeeds();
   if (view === 'calendar' && view !== shownView) showCalendar();
   if (view === 'todo' && view !== shownView) showTodos();
   if (view === 'notes' && view !== shownView) showNotes();
@@ -92,6 +93,7 @@ $('#signOut').addEventListener('click', async () => { await api('DELETE', '/api/
 $('#theme').addEventListener('click', (e) => { const t = e.target.closest('[data-theme]')?.dataset.theme; if (t) { localStorage.setItem('irori.theme', t); applyDisplay(); } });
 $('#lite').addEventListener('click', () => { localStorage.setItem('irori.lite', 'lite' in root.dataset ? '0' : '1'); applyDisplay(); });
 addEventListener('hashchange', route);
+$('#hchip').addEventListener('click', openHealth);
 
 let me = await api('GET', '/api/me');
 if (me.homeName) showHomeName(me.homeName);

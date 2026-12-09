@@ -1,7 +1,8 @@
-import { $, api, esc, toast, askPin, MESSAGES } from './ui.js';
+import { $, api, esc, toast, askPin, drawPager, MESSAGES } from './ui.js';
 
-/* The Devices screen: Home Assistant's devices by room, as tiles. The hub sends only what this person may
-   control and decides every action; this screen draws tiles and says what was tapped. */
+/* The Devices screen: Home Assistant's devices by room, as tiles, and for admins and adults its Sensors
+   and Health tabs. Also the Needs you card on Now. The hub sends only what this person may see and
+   decides every action; this screen draws and says what was tapped. */
 
 const MSG = {
   ...MESSAGES,
@@ -29,7 +30,12 @@ const WORD = {
 };
 const word = (s) => (Object.hasOwn(WORD, s) ? WORD[s] : s);
 
-let devices = [], health = 'ok', shown = false, role = 'household';
+let devices = [], health = 'ok', shown = false, role = 'household', tab = 'devices';
+let sensors = [], haInfo = null, sensPg = 0, moreFine = false, needs = [], needsPg = 0;
+const SENS_PAGE = 12;
+const sees = () => ['admin', 'adult'].includes(role); // Sensors and Health tabs
+const hm = (t) => new Date(t).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+const when = (t) => (Date.now() - t < 864e5 ? hm(t) : new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }));
 
 // What a tap asks for, from what the tile shows now.
 function tapFor(d) {
@@ -57,6 +63,12 @@ function tileHtml(d) {
 
 function render() {
   if (!shown) return;
+  if (!sees()) tab = 'devices';
+  $('#dtabs').hidden = !sees();
+  for (const b of $('#dtabs').querySelectorAll('[data-dt]')) b.setAttribute('aria-pressed', b.dataset.dt === tab);
+  $('#rooms').hidden = tab !== 'devices'; $('#sensList').hidden = tab !== 'sensors'; $('#healthList').hidden = tab !== 'health';
+  if (tab === 'sensors') return drawSensors();
+  if (tab === 'health') return drawHealth();
   const lights = devices.filter((d) => d.kind === 'light');
   $('#allOff').hidden = !lights.some((d) => d.state === 'on');
   if (health === 'off' || (!devices.length && health !== 'ok')) {
@@ -75,7 +87,46 @@ function render() {
     : '<p class="mute">No devices here yet.</p>';
 }
 
+const byRoom = (rows, draw) => {
+  const rooms = new Map();
+  for (const x of rows) { const k = x.room ?? 'Other'; if (!rooms.has(k)) rooms.set(k, []); rooms.get(k).push(x); }
+  return [...rooms].map(([name, xs]) => `<div class="room"><h2>${esc(name)}</h2><div class="srows">${xs.map(draw).join('')}</div></div>`).join('');
+};
+const battery = (x) => (x.battery === null ? '' : x.battery === 'low' ? '<span class="tag bad">Battery low</span>'
+  : `<span class="tag num${x.battery < 20 ? ' bad' : ''}">${x.battery < 20 ? 'Battery ' : ''}${esc(x.battery)}%</span>`);
+const sensorRow = (x) => `<div class="r${x.off ? ' bad' : ''}"><div class="txt">${esc(x.name)}<small>${esc(x.off ? 'Offline' : x.reading)}${x.moved ? ` · changed ${esc(when(x.moved))}` : ''}</small></div>${battery(x)}</div>`;
+
+function drawSensors() {
+  $('#devSub').textContent = sensors.length ? `${sensors.length} sensor${sensors.length === 1 ? '' : 's'} from Home Assistant.` : '';
+  const pages = Math.max(1, Math.ceil(sensors.length / SENS_PAGE));
+  sensPg = Math.min(sensPg, pages - 1);
+  $('#sensList').innerHTML = sensors.length
+    ? `${byRoom(sensors.slice(sensPg * SENS_PAGE, (sensPg + 1) * SENS_PAGE), sensorRow)}<nav class="pager" id="sensPager" aria-label="Sensor pages"${sensors.length <= SENS_PAGE ? ' hidden' : ''}></nav>`
+    : `<p class="mute">${health === 'off' ? 'Link Home Assistant in Settings, Integrations, and its sensors appear here.' : 'No sensors here yet.'}</p>`;
+  if (sensors.length) drawPager($('#sensPager'), { page: sensPg, size: SENS_PAGE, total: sensors.length }, 'sensors');
+}
+
+function drawHealth() {
+  $('#devSub').textContent = 'How Home Assistant and the sensors are doing right now.';
+  const bad = sensors.filter((x) => x.needs), fine = sensors.filter((x) => !x.needs);
+  const ha = !haInfo || haInfo.health === 'off' ? ['Not linked', 'An admin can link it in Settings, Integrations.', false]
+    : haInfo.health === 'down' ? ['Not connected', 'The hub keeps trying. Admins are told when it stays down.', true]
+    : ['Connected', haInfo.version ? `Version ${haInfo.version}` : '', false];
+  const why = (x) => (x.off ? 'Offline. Check its power, batteries and that it’s in range.' : 'Battery low. Replace it soon.');
+  $('#healthList').innerHTML = `<h2>Home Assistant</h2><div class="r${ha[2] ? ' bad' : ''}"><div class="txt">${ha[0]}<small>${esc(ha[1])}</small></div>${ha[2] ? '<span class="tag bad">Needs you</span>' : ''}</div>`
+    + (sensors.length ? `<h2 class="hsub">Sensors</h2><p class="meta">${fine.length} of ${sensors.length} fine${bad.length ? `, ${bad.length} need${bad.length === 1 ? 's' : ''} you` : ''}.</p>
+    <div class="srows">${bad.map((x) => `<div class="r bad"><div class="txt">${esc(x.name)}${x.room ? ` · ${esc(x.room)}` : ''}<small>${why(x)}</small></div><span class="tag bad">Needs you</span></div>`).join('')}
+    ${fine.slice(0, moreFine ? fine.length : 3).map(sensorRow).join('')}</div>
+    ${fine.length > 3 ? `<div class="acts"><button class="pill" type="button" id="moreFine" aria-expanded="${moreFine}">${moreFine ? 'Show fewer' : `Show ${fine.length - 3} more`}</button></div>` : ''}` : '');
+}
+
 async function load() {
+  if (!sees()) tab = 'devices';
+  if (shown && tab !== 'devices') {
+    const r = await api('GET', '/api/sensors');
+    if (r.status === 200) { sensors = r.sensors; haInfo = r.ha; health = r.ha.health; }
+    return render();
+  }
   const r = await api('GET', '/api/devices');
   if (r.status !== 200) { devices = []; health = 'off'; return render(); }
   devices = r.devices; health = r.ha;
@@ -94,14 +145,51 @@ async function act(d, what, value) {
   load(); // Home Assistant's own change also arrives on the live stream
 }
 
+/* Needs you, on Now: for admins, adults and the Household screen. Lock and Close show only where the
+   person may use them; the hub checks again. */
+export async function loadNeeds() {
+  const card = $('#needsCard');
+  if (!['admin', 'adult', 'household'].includes(role)) { card.hidden = true; return; }
+  const [r, h] = await Promise.all([api('GET', '/api/needs'), api('GET', '/api/health')]);
+  if (r.status !== 200 || h.ha === 'off') { card.hidden = true; return; }
+  needs = r.needs;
+  card.hidden = false;
+  const pages = Math.max(1, Math.ceil(needs.length / 3));
+  needsPg = Math.min(needsPg, pages - 1);
+  $('#needsN').textContent = needs.length ? `${needs.length} thing${needs.length === 1 ? '' : 's'}` : 'All clear';
+  $('#needsList').innerHTML = needs.slice(needsPg * 3, needsPg * 3 + 3).map((n) => `<div class="ev${n.what === 'safety' ? ' bad' : ''}"><span class="t">${esc(when(n.since))}</span><div>${esc(n.title)}${n.room ? `<small>${esc(n.room)}</small>` : ''}${n.act
+    ? `<div class="acts"><button class="pill" type="button" data-need="${esc(n.id)}" data-act="${n.act}">${n.act === 'lock' ? 'Lock' : 'Close'}</button></div>` : ''}</div></div>`).join('');
+  $('#needsPager').hidden = needs.length <= 3;
+  drawPager($('#needsPager'), { page: needsPg, size: 3, total: needs.length }, 'items');
+}
+
 export function devicesFor(profile) {
   role = profile.role;
   if (shown) load();
+  loadNeeds();
+}
+// The health chip opens Health for those who can see it.
+export function openHealth() {
+  if (!sees()) return;
+  tab = 'health';
+  if (location.hash === '#devices') load(); else location.hash = '#devices';
 }
 export function showDevices() { shown = true; load(); }
 
 export function startDevices(live) {
-  live.addEventListener('devices', () => { if (shown && !document.hidden) load(); });
+  live.addEventListener('devices', () => { if (document.hidden) return; if (shown) load(); if (!$('#v-now').classList.contains('on')) return; loadNeeds(); });
+  $('#dtabs').addEventListener('click', (e) => { const t = e.target.closest('[data-dt]')?.dataset.dt; if (t && t !== tab) { tab = t; sensPg = 0; load(); } });
+  $('#sensList').addEventListener('click', (e) => { const d = Number(e.target.closest('[data-pg]:not(:disabled)')?.dataset.pg); if (d) { sensPg += d; drawSensors(); } });
+  $('#healthList').addEventListener('click', (e) => { if (e.target.closest('#moreFine')) { moreFine = !moreFine; drawHealth(); } });
+  $('#needsPager').addEventListener('click', (e) => { const d = Number(e.target.closest('[data-pg]:not(:disabled)')?.dataset.pg); if (d) { needsPg += d; loadNeeds(); } });
+  $('#needsList').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-need]');
+    if (!b) return;
+    b.disabled = true;
+    const r = await api('POST', `/api/devices/${encodeURIComponent(b.dataset.need)}`, { do: b.dataset.act });
+    if (r.status !== 200) { b.disabled = false; return toast(MSG[r.error] ?? 'That didn’t work. Try again.'); }
+    toast(b.dataset.act === 'lock' ? 'Locking' : 'Closing');
+  });
   addEventListener('hashchange', () => { if (location.hash !== '#devices') shown = false; });
   $('#allOff').addEventListener('click', async () => {
     const r = await api('POST', '/api/devices/lights-off', {});
