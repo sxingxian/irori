@@ -3,6 +3,7 @@ import { createTelegram } from './telegram.js';
 import { createWebPush } from './webpush.js';
 import { createHomeAssistant } from './homeassistant.js';
 import { devicesFor, DOMAINS, domainsFor, plan } from './devices.js';
+import { isSafety, needsFor, sensorsFor } from './sensors.js';
 import { markRead, noticesFor, notify, onNotice, rules, saveRules, unreadFor } from './notify.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -144,6 +145,15 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
   push ??= createWebPush(db, vault, { homeName });
   ha ??= createHomeAssistant(db, vault);
   ha.start();
+  // Smoke, gas or water: everyone hears, quiet hours or not. Only a change to "on" counts, not the
+  // first reading after the hub connects; the Needs you card shows those.
+  ha.onChange((id, was, now) => {
+    if (!id.startsWith('binary_sensor.') || now !== 'on' || was === undefined || was === 'on') return;
+    const e = ha.entities().find((x) => x.id === id);
+    if (!e || !isSafety(e)) return;
+    const name = String(e.attributes.friendly_name ?? id).slice(0, 80);
+    notify(db, { kind: 'safety', level: 'alert', to: 'everyone', key: `safety:${id}`, title: `${name}: ${{ smoke: 'smoke', gas: 'gas', carbon_monoxide: 'carbon monoxide', moisture: 'water' }[e.attributes.device_class]} found`, body: e.room ? `In the ${e.room}.` : '' });
+  });
   telegram ??= createTelegram(db, vault, { homeName, onLinked: (m, name) => audit(db, m.name, `Linked their Telegram${name ? ` (${name})` : ''}`) });
 
   async function api(req, res, path, query) {
@@ -310,7 +320,21 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
 
     if (route === 'GET /api/weather') return send(res, 200, weather.get());
     // Health for the chip on every screen: only whether things are up, never addresses or keys.
-    if (route === 'GET /api/health') return send(res, 200, { ha: ha.health() });
+    if (route === 'GET /api/health') {
+      const h = ha.health();
+      return send(res, 200, { ha: h, issues: (h === 'down' ? 1 : 0) + (h === 'off' ? 0 : sensorsFor(ha).filter((x) => x.needs).length) });
+    }
+    // Sensors and Health are for admins and adults: motion sensors say where people are.
+    if (route === 'GET /api/sensors') {
+      if (!['admin', 'adult'].includes(who.profile.role)) return send(res, 403, { error: 'not_allowed' });
+      const { state, version } = ha.status();
+      return send(res, 200, { ha: { health: ha.health(), state, version }, sensors: sensorsFor(ha) });
+    }
+    if (route === 'GET /api/needs') {
+      const role = who.profile.role;
+      if (!['admin', 'adult', 'household'].includes(role)) return send(res, 403, { error: 'not_allowed' });
+      return send(res, 200, { needs: needsFor(ha, domainsFor(role).includes('lock')) });
+    }
 
     // Devices: each role sees and controls only its own kinds of device (src/devices.js).
     // Unlocking, and opening a garage door or gate, ask the person's own PIN again, and are logged.
@@ -379,11 +403,11 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       const ping = () => res.write('data: changed\n\n');
       const beat = setInterval(() => res.write(': still here\n\n'), 25_000);
       const stop = onNotice(ping);
-      // Device changes get their own event, at most a few a second, and only for kinds a screen can show.
+      // Device changes get their own event, at most once a second: controllable kinds, and binary sensors for Needs you.
       let soon = null;
       const stopDevices = ha.onChange((id) => {
-        if (soon || (id && !DOMAINS.includes(id.slice(0, id.indexOf('.'))))) return;
-        soon = setTimeout(() => { soon = null; res.write('event: devices\ndata: changed\n\n'); }, 300);
+        if (soon || (id && !DOMAINS.includes(id.slice(0, id.indexOf('.'))) && !id.startsWith('binary_sensor.'))) return;
+        soon = setTimeout(() => { soon = null; res.write('event: devices\ndata: changed\n\n'); }, 1000);
       });
       streams.add(res);
       req.on('close', () => { clearInterval(beat); clearTimeout(soon); stop(); stopDevices(); streams.delete(res); });

@@ -25,7 +25,7 @@ export function createHomeAssistant(db, vault, { WebSocket = globalThis.WebSocke
   const config = () => JSON.parse(getSetting(db, 'ha') ?? '{}');
   const states = new Map(); // entity_id -> { state, attributes, changed }
   let areas = new Map(), placed = new Map(); // area_id -> name; entity_id -> { area, hidden }
-  const changeFns = new Set(); // told the entity id of every change; '' when rooms change
+  const changeFns = new Set(); // told (entity id, old state, new state) of every change; '' when rooms change
   let regTimer = null;
   let ws = null, state = 'off', error = null, version = null, nextId = 1, retry = 1000, downSince = null, told = false;
   let pingTimer = null, pongTimer = null, retryTimer = null;
@@ -64,12 +64,13 @@ export function createHomeAssistant(db, vault, { WebSocket = globalThis.WebSocke
   function onState(e) {
     const id = e?.entity_id, s = e?.new_state;
     if (typeof id !== 'string') return;
+    const was = states.get(id)?.state;
     if (!s) states.delete(id);
     else if (states.has(id) || states.size < MAX_ENTITIES) states.set(id, { state: String(s.state ?? ''), attributes: s.attributes ?? {}, changed: Date.parse(s.last_changed) || now() });
     else return;
-    changed(id);
+    changed(id, was, states.get(id)?.state);
   }
-  const changed = (id) => { for (const fn of changeFns) { try { fn(id); } catch {} } };
+  const changed = (id, was, now) => { for (const fn of changeFns) { try { fn(id, was, now); } catch {} } };
 
   // Rooms come from Home Assistant's areas. A device's own area wins over the hub it hangs off;
   // an entity's own area wins over its device's. Reading the registries needs no admin token;
@@ -82,6 +83,7 @@ export function createHomeAssistant(db, vault, { WebSocket = globalThis.WebSocke
       areas = new Map((Array.isArray(a) ? a : []).map((x) => [x.area_id, String(x.name ?? '').slice(0, 60)]));
       placed = new Map((Array.isArray(e) ? e : []).map((x) => [x.entity_id, {
         area: x.area_id ?? areaOf(devs.get(x.device_id)),
+        device: x.device_id ?? null,
         hidden: !!(x.hidden_by || x.disabled_by || x.entity_category),
       }]));
     } catch { areas = new Map(); placed = new Map(); }
@@ -94,7 +96,7 @@ export function createHomeAssistant(db, vault, { WebSocket = globalThis.WebSocke
     for (const [id, s] of states) {
       const p = placed.get(id);
       if (p?.hidden) continue;
-      out.push({ id, state: s.state, attributes: s.attributes, room: (p?.area && areas.get(p.area)) || null });
+      out.push({ id, state: s.state, attributes: s.attributes, changed: s.changed, device: p?.device ?? null, room: (p?.area && areas.get(p.area)) || null });
     }
     return out;
   }

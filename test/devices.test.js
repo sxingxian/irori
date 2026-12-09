@@ -15,7 +15,7 @@ const ENTITIES = [
   { id: 'light.lamp', state: 'on', attributes: { friendly_name: 'Lamp', brightness: 128 }, room: 'Living room' },
   { id: 'light.desk', state: 'off', attributes: { friendly_name: 'Desk' }, room: null },
   { id: 'lock.front', state: 'locked', attributes: { friendly_name: 'Front door' }, room: 'Hall' },
-  { id: 'cover.garage', state: 'closed', attributes: { friendly_name: 'Garage', device_class: 'garage' }, room: 'Hall' },
+  { id: 'cover.garage', state: 'open', attributes: { friendly_name: 'Garage', device_class: 'garage' }, room: 'Hall' },
   { id: 'climate.hall', state: 'cool', attributes: { friendly_name: 'Aircon', temperature: 24, min_temp: 16, max_temp: 30 }, room: 'Hall' },
   { id: 'sensor.temp', state: '23', attributes: { friendly_name: 'Temperature' }, room: 'Hall' },
   { id: 'fan.gone', state: 'unavailable', attributes: {}, room: null },
@@ -116,6 +116,10 @@ test('Devices routes: rights, PIN for unlocking, and the log', async () => {
   assert.deepEqual(calls.pop(), ['light', 'turn_off', {}, ['light.lamp']]);
   assert.equal((await call('POST', '/api/devices/lights-off', {}, cookie)).off, 1, 'only lights that are on');
 
+  assert.equal((await call('GET', '/api/sensors', undefined, cookie)).status, 403, 'motion says where people are');
+  assert.deepEqual((await call('GET', '/api/needs', undefined, cookie)).needs.map((n) => n.act), [null], 'the household screen sees the open garage, but can’t close it');
+  assert.equal((await call('GET', '/api/health', undefined, cookie)).issues, 0);
+
   // Guest: nothing.
   await call('POST', '/api/profile', { to: 'guest' }, cookie);
   assert.equal((await call('GET', '/api/devices', undefined, cookie)).status, 403);
@@ -124,6 +128,8 @@ test('Devices routes: rights, PIN for unlocking, and the log', async () => {
   await call('POST', '/api/profile', { to: 1, pin: '5093' }, cookie);
   r = await call('GET', '/api/devices', undefined, cookie);
   assert.equal(r.devices.length, 5);
+  assert.deepEqual((await call('GET', '/api/sensors', undefined, cookie)).sensors.map((x) => x.id), ['sensor.temp']);
+  assert.deepEqual((await call('GET', '/api/needs', undefined, cookie)).needs.map((n) => n.act), ['close']);
   calls = [];
   assert.equal((await call('POST', '/api/devices/lock.front', { do: 'unlock' }, cookie)).status, 401);
   assert.equal((await call('POST', '/api/devices/lock.front', { do: 'unlock', pin: '1111' }, cookie)).triesLeft, 3, 'a wrong PIN counts towards the hub-wide pause');

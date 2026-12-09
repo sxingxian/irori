@@ -309,3 +309,13 @@ body.back{display:grid;place-items:center;min-height:100vh;padding:24px}body.bac
 @media (max-width:760px){.room{grid-template-columns:minmax(0,1fr);gap:10px}.room h2{padding-top:0}.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
 /* Small phones: eight places in the bottom bar share the width evenly. */
 @media (max-width:430px){.rail nav{flex:1;min-width:0}.rail a{width:auto;flex:1 1 0;min-width:0;font-size:9.5px;letter-spacing:-.01em}.rail .bell,.rail .prof{width:48px;font-size:9.5px}}
+/* Sensors and Health tabs, and Needs you on Now */
+.dtabs{margin-bottom:16px}
+.srows{display:grid;gap:4px}.srows .r{margin-top:0}
+.r .tag.num{width:auto;font-variant-numeric:tabular-nums}.r .tag.bad{width:auto;color:var(--alert);font-weight:500}
+.r.bad .txt small{color:var(--alert)}
+#healthList h2{font-size:22px}#healthList .r{margin-top:12px}#healthList .hsub{margin-top:28px}#healthList .acts{margin-top:12px}
+#sensList .pager{margin-top:12px}
+.ev.bad>div{color:var(--alert);font-weight:500}
+.hchip{background:none;border-radius:18px}.hchip:hover{background:var(--step)}
+.r.bad{color:inherit}

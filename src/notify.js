@@ -52,6 +52,7 @@ export const KINDS = {
   lockout: { name: 'Wrong PIN on a keypad', to: 'admins', email: true, telegram: true },
   sync: { name: 'A linked account needs signing in again', to: 'its owner, or admins for the household’s', email: true, telegram: false },
   ha: { name: 'Home Assistant not connected', to: 'admins', email: true, telegram: true },
+  safety: { name: 'Smoke, gas or water found', to: 'everyone', email: true, telegram: true, critical: true },
 };
 const CHANNELS = ['email', 'telegram'];
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;

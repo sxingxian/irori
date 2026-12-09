@@ -26,7 +26,7 @@
    <a href="#notes" data-view="notes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20c3-1 4-5 7-5s2 4 5 4 4-3 4-3"/><path d="M14 4l5 5-8 8H6v-5z"/></svg>Notes</a>
    <a href="#settings" data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></svg>Settings</a>
   </nav>
-  <div class="hchip" id="hchip" role="status" hidden><i class="dot" aria-hidden="true"></i><span id="hchipT"></span></div>
+  <button class="hchip" id="hchip" type="button" hidden><i class="dot" aria-hidden="true"></i><span id="hchipT"></span></button>
   <button class="bell" id="bell" type="button" aria-haspopup="dialog" aria-label="Notifications" hidden><span class="bi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg><i class="num" id="bellNum" hidden></i></span>Alerts</button>
   <button class="prof" id="prof" type="button" aria-haspopup="dialog"><span class="av" id="profAv" aria-hidden="true"></span><span id="profName">Household</span></button>
  </aside>
@@ -41,6 +41,11 @@
      <section class="gl wxc" id="wx" aria-label="Weather"></section>
     </div>
     <div class="stack2">
+     <section class="gl pad" id="needsCard" aria-labelledby="needsT" hidden>
+      <div class="cardh"><h2 id="needsT">Needs you</h2><span class="meta" id="needsN"></span></div>
+      <div id="needsList"></div>
+      <nav class="pager" id="needsPager" aria-label="Needs you pages"></nav>
+     </section>
      <section class="gl pad" id="nextCard" aria-labelledby="nextT" hidden>
       <h2 id="nextT">Next up</h2>
       <div id="nextUp"></div>
@@ -61,7 +66,10 @@
 
   <section class="view" id="v-devices" aria-labelledby="devT">
    <div class="vh"><div><h1 id="devT">Devices</h1><p id="devSub"></p></div><div class="acts tight"><button class="pill" id="allOff" type="button" hidden>All lights off</button></div></div>
+   <div class="tabs dtabs" id="dtabs" hidden><button class="pill" type="button" data-dt="devices" aria-pressed="true">Devices</button><button class="pill" type="button" data-dt="sensors" aria-pressed="false">Sensors</button><button class="pill" type="button" data-dt="health" aria-pressed="false">Health</button></div>
    <div class="gl pad" id="rooms"></div>
+   <div class="gl pad" id="sensList" hidden></div>
+   <div class="gl pad" id="healthList" hidden></div>
   </section>
 
   <section class="view" id="v-todo" aria-labelledby="todoT">
