@@ -41,6 +41,8 @@ export const MESSAGES = {
   self: 'You can’t remove yourself.',
   pin_exists: 'They already have a PIN. Clear it first.',
   no_pin: 'They need a PIN first. An admin can set one in Settings, Members.',
+  bad_photo: 'That photo could not be used. Try a JPEG or a photo from your camera.',
+  no_photo: 'Choose a photo first.',
   admin_required: 'Settings closed. Continue as admin again.',
   not_admin: 'That passkey belongs to someone who is not an admin.',
   passkeys_unavailable: 'Passkeys work on the hub’s Tailscale name, not on an IP address.',

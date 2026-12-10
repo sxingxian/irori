@@ -7,6 +7,7 @@ import { startNotices, noticesFor } from './notices.js';
 import { startPush } from './push.js';
 import { startAddDevice } from './adddevice.js';
 import { startPresence, presenceFor } from './presence.js';
+import { startDisplay, displayFor } from './display.js';
 import { startDevices, devicesFor, showDevices, openHealth, loadNeeds } from './devices.js';
 import { $, api, pad, toast, wrongPin, MESSAGES, askNewPin, PASSKEY, getPasskey, passkeysWork, setPasskeysHere, showHomeName } from './ui.js';
 
@@ -113,6 +114,7 @@ startNotes();
 const live = startNotices();
 startDevices(live);
 startPresence(live, reloadMe);
+startDisplay(live);
 startAddDevice();
 startPush();
 // Whenever the person using the screen changes, the greeting and the menu follow.
@@ -126,6 +128,7 @@ startPeople(me, (profile, members) => {
   noticesFor(profile);
   devicesFor(profile);
   presenceFor(profile);
+  displayFor();
   tick();
 });
 startWeather({ api, toast });

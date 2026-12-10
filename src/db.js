@@ -203,6 +203,10 @@ const MIGRATIONS = [
   `ALTER TABLE members ADD COLUMN ha_person TEXT;
    ALTER TABLE members ADD COLUMN ha_room_sensor TEXT;
    ALTER TABLE members ADD COLUMN share_presence INTEGER NOT NULL DEFAULT 1 CHECK (share_presence IN (0, 1));`,
+  // 20: backgrounds. A member's own choice, and the household's photo (metadata stripped before it lands here).
+  `ALTER TABLE members ADD COLUMN bg TEXT;
+   ALTER TABLE members ADD COLUMN grad TEXT;
+   CREATE TABLE photo (id INTEGER PRIMARY KEY CHECK (id = 1), data BLOB NOT NULL, at INTEGER NOT NULL);`,
 ];
 
 export function openDb(file) {
