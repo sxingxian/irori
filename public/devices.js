@@ -65,6 +65,7 @@ function render() {
   if (!shown) return;
   if (!sees()) tab = 'devices';
   $('#dtabs').hidden = !sees();
+  $('#addDev').hidden = role !== 'admin';
   for (const b of $('#dtabs').querySelectorAll('[data-dt]')) b.setAttribute('aria-pressed', b.dataset.dt === tab);
   $('#rooms').hidden = tab !== 'devices'; $('#sensList').hidden = tab !== 'sensors'; $('#healthList').hidden = tab !== 'health';
   if (tab === 'sensors') return drawSensors();

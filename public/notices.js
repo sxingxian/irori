@@ -69,10 +69,10 @@ async function health() {
   const r = await api('GET', '/api/health');
   const chip = $('#hchip');
   if (r.status !== 200 || r.ha === 'off') { chip.hidden = true; return; }
-  const n = r.issues ?? 0;
+  const n = Math.max(0, Math.floor(Number(r.issues) || 0));
   chip.hidden = false;
   chip.classList.toggle('bad', n > 0);
-  $('#hchipT').textContent = n ? `${n} need${n === 1 ? 's' : ''} you` : 'All OK';
+  $('#hchipT').innerHTML = n ? `${n}<span class="w"> need${n === 1 ? 's' : ''} you</span>` : 'All OK'; // n is a number
   chip.setAttribute('aria-label', n ? `Health: ${n} thing${n === 1 ? ' needs' : 's need'} you` : 'Health: everything is OK');
   chip.title = r.ha === 'down' ? 'Home Assistant isn’t connected' : n ? 'Open Health' : 'Home Assistant is connected';
 }

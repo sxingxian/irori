@@ -65,7 +65,7 @@
   </section>
 
   <section class="view" id="v-devices" aria-labelledby="devT">
-   <div class="vh"><div><h1 id="devT">Devices</h1><p id="devSub"></p></div><div class="acts tight"><button class="pill" id="allOff" type="button" hidden>All lights off</button></div></div>
+   <div class="vh"><div><h1 id="devT">Devices</h1><p id="devSub"></p></div><div class="acts tight"><button class="pill" id="allOff" type="button" hidden>All lights off</button><button class="pill solid" id="addDev" type="button" hidden>Add device</button></div></div>
    <div class="tabs dtabs" id="dtabs" hidden><button class="pill" type="button" data-dt="devices" aria-pressed="true">Devices</button><button class="pill" type="button" data-dt="sensors" aria-pressed="false">Sensors</button><button class="pill" type="button" data-dt="health" aria-pressed="false">Health</button></div>
    <div class="gl pad" id="rooms"></div>
    <div class="gl pad" id="sensList" hidden></div>
@@ -414,6 +414,10 @@
    <button class="pill" type="button" id="addCancel">Cancel</button>
   </div>
  </form>
+</div>
+
+<div class="ov" id="devSheet" role="dialog" aria-modal="true" aria-labelledby="devSheetT" hidden>
+ <div class="sheet gl wide" id="devBody" tabindex="-1"></div>
 </div>
 
 <div class="ov" id="evSheet" role="dialog" aria-modal="true" aria-labelledby="evT" hidden>
