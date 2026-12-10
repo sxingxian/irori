@@ -361,7 +361,8 @@ body.back{display:grid;place-items:center;min-height:100vh;padding:24px}body.bac
 /* Map and the layout editor: a flat plan drawn in metres. Strokes are in metres too, so they scale with zoom. */
 .mapgrid{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:clamp(16px,3vw,32px);align-items:start}
 @media (max-width:900px){.mapgrid{grid-template-columns:1fr}}
-.mapbox{min-height:240px}#mapEmpty{text-align:center;margin:90px auto}
+.mapbox{min-height:240px}.mapgl{position:relative;height:min(64vh,580px);margin:-8px;touch-action:none;cursor:grab}.mapgl:active{cursor:grabbing}
+.house{display:block;width:100%;height:100%}#bg .house{position:absolute;inset:0;opacity:.85}#mapEmpty{text-align:center;margin:90px auto}
 .plan{display:block;width:100%;height:auto;max-height:70vh;overflow:visible;fill:none;stroke:none;stroke-width:0}
 .plan text{stroke:none}
 .plan .room rect{fill:var(--step);stroke:none}

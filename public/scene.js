@@ -4,7 +4,6 @@
 import * as T from './vendor/three-0.187.0/three.module.js';
 import { CAT, partsOf, liftOf } from './furniture.js';
 
-const TILT = 0.32;    // radians from straight down: enough to see the walls stand up
 const WALL_H = 0.9;   // metres; low, so walls never hide the room behind them
 const WALL_T = 0.12;
 const FURN_Y = WALL_H / 1.2; // catalogue heights are drawn against walls 1.2 tall
@@ -22,12 +21,12 @@ function cssColour(name) {
   return new T.Color().setStyle(c.replace(/ \/ [\d.]+\)/, ')'), T.SRGBColorSpace);
 }
 
-export function createScene(canvas, labelBox) {
+export function createScene(canvas, labelBox = null, { grid = true, wallOpacity = 0.55 } = {}) {
   let renderer;
   try { renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: true }); } catch { return null; }
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(24, 1, 0.1, 600);
-  const view = { x: 5, z: 4, h: 18 };
+  const view = { x: 5, z: 4, h: 18, tilt: 0.32, yaw: 0 }; // tilt: radians from straight down; yaw: turn around the house
   let C, M;
   function colours() {
     C = { ink: cssColour('--ink'), mute: cssColour('--mute'), lamp: cssColour('--lamp'), alert: cssColour('--alert'), floor: cssColour('--solid'), bg: cssColour('--bg') };
@@ -35,7 +34,7 @@ export function createScene(canvas, labelBox) {
     M = {
       floor: new T.MeshStandardMaterial({ color: C.floor, roughness: 0.95 }),
       floorSel: new T.MeshStandardMaterial({ color: C.floor.clone().lerp(C.lamp, 0.35), roughness: 0.95 }),
-      wall: new T.MeshStandardMaterial({ color: C.ink, roughness: 0.7, transparent: true, opacity: 0.55, depthWrite: false }),
+      wall: new T.MeshStandardMaterial({ color: C.ink, roughness: 0.7, transparent: true, opacity: wallOpacity, depthWrite: false }),
       wallSel: new T.MeshStandardMaterial({ color: C.lamp, roughness: 0.6 }),
       door: new T.MeshStandardMaterial({ color: C.lamp, roughness: 0.5 }),
       ghost: new T.MeshBasicMaterial({ color: C.lamp, transparent: true, opacity: 0.22, depthWrite: false }),
@@ -48,10 +47,12 @@ export function createScene(canvas, labelBox) {
     const sun = new T.DirectionalLight(0xffffff, dark ? 1.1 : 0.9);
     sun.position.set(-8, 20, -6);
     scene.add(sun);
-    const grid = new T.GridHelper(200, 200, C.mute, C.mute);
-    grid.position.set(50, -0.01, 50);
-    grid.material.transparent = true; grid.material.opacity = 0.18;
-    scene.add(grid);
+    if (grid) {
+      const g = new T.GridHelper(200, 200, C.mute, C.mute);
+      g.position.set(50, -0.01, 50);
+      g.material.transparent = true; g.material.opacity = 0.18;
+      scene.add(g);
+    }
     scene.add(layer);
   }
   const layer = new T.Group();
@@ -123,6 +124,7 @@ export function createScene(canvas, labelBox) {
     if (chain && hover) lastLabels.push({ x: (chain.x + hover.x) / 2, z: (chain.z + hover.z) / 2, text: `${(Math.round(Math.hypot(hover.x - chain.x, hover.z - chain.z) * 100) / 100).toLocaleString()} m`, cls: 'll' });
   }
   function placeLabels() {
+    if (!labelBox) return;
     const w = canvas.clientWidth, h = canvas.clientHeight;
     labelBox.replaceChildren(...lastLabels.map((l) => {
       const v = new T.Vector3(l.x, 0.1, l.z).project(camera), el = document.createElement('span');
@@ -134,7 +136,8 @@ export function createScene(canvas, labelBox) {
   }
 
   function aim() {
-    camera.position.set(view.x, view.h * Math.cos(TILT), view.z + view.h * Math.sin(TILT));
+    const out = view.h * Math.sin(view.tilt);
+    camera.position.set(view.x + out * Math.sin(view.yaw), view.h * Math.cos(view.tilt), view.z + out * Math.cos(view.yaw));
     camera.lookAt(view.x, 0, view.z);
   }
   function render() { aim(); renderer.render(scene, camera); placeLabels(); }
@@ -163,9 +166,16 @@ export function createScene(canvas, labelBox) {
     render();
   }
   function pan(dx, dz) { view.x -= dx; view.z -= dz; render(); }
-  // Frame a box, leaving room for the toolbar and the side panel.
-  function fit([x1, z1, x2, z2], pad = 1) {
-    const w = canvas.clientWidth, h = canvas.clientHeight, wide = w > 760;
+  // Turn around the house and lean in or out; tilt stays between nearly flat-on and a low side view.
+  function orbit(dYaw, dTilt = 0) { view.yaw += dYaw; view.tilt = Math.min(1.15, Math.max(0.15, view.tilt + dTilt)); render(); }
+  // Frame a box, leaving room for the editor's toolbar and side panel unless told there are none.
+  function fit([x1, z1, x2, z2], pad = 1, panels = true) {
+    const w = canvas.clientWidth, h = canvas.clientHeight, wide = panels && w > 760;
+    if (!panels) { // turning around the middle: frame the house's widest span from any side
+      const vf = 2 * Math.tan((camera.fov * Math.PI) / 360), span = Math.hypot(x2 - x1, z2 - z1) + pad * 2;
+      Object.assign(view, { x: (x1 + x2) / 2, z: (z1 + z2) / 2, h: Math.min(200, Math.max(6, span / (vf * Math.min(1, camera.aspect)))) });
+      return render();
+    }
     const usableW = w - (wide ? 380 : 20), usableH = h - (wide ? 100 : h * 0.38 + 90);
     const vf = 2 * Math.tan((camera.fov * Math.PI) / 360);
     const needW = (x2 - x1 + pad * 2) / (vf * camera.aspect * (usableW / w)), needH = (z2 - z1 + pad * 2) / (vf * (usableH / h));
@@ -185,5 +195,5 @@ export function createScene(canvas, labelBox) {
   // Where a floor point shows on the screen: lets the browser checks tap a spot on the plan.
   canvas.toScreen = (x, z) => { aim(); camera.updateMatrixWorld(); const v = new T.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height]; };
 
-  return { draw, world, zoom, pan, fit, resize, recolour, dispose };
+  return { draw, world, zoom, pan, orbit, fit, resize, recolour, dispose, view };
 }

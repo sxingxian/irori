@@ -9,6 +9,7 @@ import { startAddDevice } from './adddevice.js';
 import { startPresence, presenceFor } from './presence.js';
 import { startDisplay, displayFor } from './display.js';
 import { startLayout, layoutFor, showLayout } from './layout.js';
+import { startHouse } from './house.js';
 import { startDevices, devicesFor, showDevices, openHealth, loadNeeds } from './devices.js';
 import { $, api, pad, toast, wrongPin, MESSAGES, askNewPin, PASSKEY, getPasskey, passkeysWork, setPasskeysHere, showHomeName } from './ui.js';
 
@@ -118,6 +119,7 @@ startDevices(live);
 startPresence(live, reloadMe);
 startDisplay(live);
 startLayout(live);
+startHouse();
 startAddDevice();
 startPush();
 // Whenever the person using the screen changes, the greeting and the menu follow.
