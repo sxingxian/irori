@@ -208,6 +208,7 @@ export function createHomeAssistant(db, vault, { WebSocket = globalThis.WebSocke
     start: () => { if (config().url) connect(); },
     stop: close,
     status, health, save, remove, entities, call, send, rest,
+    areas: () => areas,
     onChange: (fn) => { changeFns.add(fn); return () => changeFns.delete(fn); },
   };
 }

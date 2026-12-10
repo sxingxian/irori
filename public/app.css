@@ -331,3 +331,4 @@ body.back{display:grid;place-items:center;min-height:100vh;padding:24px}body.bac
 @keyframes waitgo{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
 @media (prefers-reduced-motion:reduce){.wait i{animation:none;width:100%;opacity:.25}}
 @media (max-width:430px){.rail .hchip{width:32px;font-size:11px}.rail .hchip .w{display:none}}
+.ppl{display:flex;gap:12px;align-items:center;padding:10px 0}.ppl+.ppl{border-top:1px solid var(--step2)}.ppl small{display:block;color:var(--mute);font-size:13px}.ppl.away{opacity:.6}

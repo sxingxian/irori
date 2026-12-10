@@ -84,7 +84,7 @@ test('rooms come from areas: the entity’s own, else its device’s, else the p
 let server, base, db, calls;
 const fakeHa = {
   start() {}, stop() {}, status: () => ({}), health: () => 'ok', onChange: () => () => {},
-  entities: () => ENTITIES,
+  entities: () => ENTITIES, areas: () => new Map(),
   call: async (...args) => { calls.push(args); },
 };
 before(async () => {
@@ -120,9 +120,13 @@ test('Devices routes: rights, PIN for unlocking, and the log', async () => {
   assert.deepEqual((await call('GET', '/api/needs', undefined, cookie)).needs.map((n) => n.act), [null], 'the household screen sees the open garage, but can’t close it');
   assert.equal((await call('GET', '/api/health', undefined, cookie)).issues, 0);
 
+  assert.deepEqual((await call('GET', '/api/people', undefined, cookie)).people, []);
+  assert.equal((await call('POST', '/api/profile/nearby', {}, cookie)).profile, null, 'not the kiosk: never switches by itself');
+
   // Guest: nothing.
   await call('POST', '/api/profile', { to: 'guest' }, cookie);
   assert.equal((await call('GET', '/api/devices', undefined, cookie)).status, 403);
+  assert.equal((await call('GET', '/api/people', undefined, cookie)).status, 403);
 
   // The admin's own profile: everything, and unlocking asks the PIN again.
   await call('POST', '/api/profile', { to: 1, pin: '5093' }, cookie);

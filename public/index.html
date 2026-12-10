@@ -46,6 +46,11 @@
       <div id="needsList"></div>
       <nav class="pager" id="needsPager" aria-label="Needs you pages"></nav>
      </section>
+     <section class="gl pad" id="peopleCard" aria-labelledby="peopleT" hidden>
+      <div class="cardh"><h2 id="peopleT">People</h2><span class="meta" id="peopleN"></span></div>
+      <div id="peopleList"></div>
+      <nav class="pager" id="peoplePager" aria-label="People pages"></nav>
+     </section>
      <section class="gl pad" id="nextCard" aria-labelledby="nextT" hidden>
       <h2 id="nextT">Next up</h2>
       <div id="nextUp"></div>
@@ -212,6 +217,7 @@
       <p class="meta" id="haTokenNote">In Home Assistant, open your profile, then Security, then Long-lived access tokens, then Create token. It is stored encrypted and never shown again.</p>
       <div class="acts"><button class="pill solid" type="submit" id="haGo">Link</button></div>
      </form>
+     <div id="kioskRoom"></div>
      <h2 class="h2gap">Calendars</h2>
      <div id="adminLinks"></div>
      <h2 class="h2gap">Lists</h2>
@@ -388,6 +394,7 @@
   <div class="pps" id="prList"></div>
   <div id="prKeys"></div>
   <div id="prPush" aria-live="polite"></div>
+  <div id="prWhere"></div>
   <div class="acts">
    <button class="pill" type="button" id="prPin" hidden>Change my PIN</button>
    <button class="pill" type="button" id="prKey" hidden>Add a passkey</button>

@@ -5,6 +5,7 @@ import { createHomeAssistant } from './homeassistant.js';
 import { devicesFor, DOMAINS, domainsFor, plan } from './devices.js';
 import { isSafety, needsFor, sensorsFor } from './sensors.js';
 import { createAddDevice } from './adddevice.js';
+import { createPresence } from './presence.js';
 import { markRead, noticesFor, notify, onNotice, rules, saveRules, unreadFor } from './notify.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -147,6 +148,9 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
   ha ??= createHomeAssistant(db, vault);
   ha.start();
   const adder = createAddDevice(ha);
+  const presence = createPresence(db, ha);
+  const peopleFns = new Set(); // open screens, told when someone's whereabouts change
+  ha.onChange((id) => { if (id && presence.changed(id)) for (const fn of peopleFns) fn(); });
   // Smoke, gas or water: everyone hears, quiet hours or not. Only a change to "on" counts, not the
   // first reading after the hub connects; the Needs you card shows those.
   ha.onChange((id, was, now) => {
@@ -332,6 +336,29 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       const { state, version } = ha.status();
       return send(res, 200, { ha: { health: ha.health(), state, version }, sensors: sensorsFor(ha) });
     }
+    // Presence: who is home and where (src/presence.js decides who sees rooms).
+    if (route === 'GET /api/people') {
+      const people = presence.people(who.profile.role);
+      return people ? send(res, 200, { people, rooms: ['admin', 'adult'].includes(who.profile.role) }) : send(res, 403, { error: 'not_allowed' });
+    }
+    if (path === '/api/presence/mine') {
+      if (who.profile.kind !== 'member') return send(res, 403, { error: 'member_only' });
+      if (req.method === 'PUT') {
+        const on = (await readJson(req)).share === true;
+        presence.share(who.profile.id, on);
+        audit(db, who.profile.name, on ? 'Started sharing where they are' : 'Stopped sharing where they are');
+      }
+      const m = db.prepare('SELECT ha_person, ha_room_sensor, share_presence FROM members WHERE id = ?').get(who.profile.id);
+      return send(res, 200, { linked: !!(m.ha_person || m.ha_room_sensor), share: !!m.share_presence });
+    }
+    // The kiosk, on Household, switches to the one person who just walked into its room. Never to Settings.
+    if (route === 'POST /api/profile/nearby') {
+      if (session.kind !== 'kiosk' || who.profile.kind !== 'household' || who.admin) return send(res, 200, { profile: null });
+      const m = presence.nearby();
+      if (!m) return send(res, 200, { profile: null });
+      setProfile(db, session, { memberId: m.id });
+      return send(res, 200, { profile: whoIs(db, getSession(db, token)).profile });
+    }
     if (route === 'GET /api/needs') {
       const role = who.profile.role;
       if (!['admin', 'adult', 'household'].includes(role)) return send(res, 403, { error: 'not_allowed' });
@@ -411,8 +438,10 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
         if (soon || (id && !DOMAINS.includes(id.slice(0, id.indexOf('.'))) && !id.startsWith('binary_sensor.'))) return;
         soon = setTimeout(() => { soon = null; res.write('event: devices\ndata: changed\n\n'); }, 1000);
       });
+      const people = () => res.write('event: people\ndata: changed\n\n');
+      peopleFns.add(people);
       streams.add(res);
-      req.on('close', () => { clearInterval(beat); clearTimeout(soon); stop(); stopDevices(); streams.delete(res); });
+      req.on('close', () => { clearInterval(beat); clearTimeout(soon); stop(); stopDevices(); peopleFns.delete(people); streams.delete(res); });
       return;
     }
 
@@ -689,6 +718,26 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
         }
       } catch (e) { return reply({ error: ADD_STATUS[e.code] ? e.code : 'ha_refused' }); }
       return send(res, 404, { error: 'not_found' });
+    }
+
+    // Presence links: a member's Home Assistant person and room tracker, and the kiosk's room.
+    if (route === 'GET /api/presence/choices') return send(res, 200, presence.choices());
+    const plink = path.match(/^\/api\/members\/(\d{1,9})\/presence$/);
+    if (plink && req.method === 'PUT') {
+      const m = getMember(db, Number(plink[1]));
+      if (!m) return send(res, 404, { error: 'not_found' });
+      const body = await readJson(req);
+      const problem = presence.link(m.id, { person: body.person ?? null, roomSensor: body.roomSensor ?? null });
+      if (problem) return send(res, 422, { error: problem });
+      audit(db, by, body.person || body.roomSensor ? `Linked ${m.name} to Home Assistant for presence` : `Unlinked ${m.name} from presence`);
+      return send(res, 200, {});
+    }
+    if (route === 'PUT /api/presence/kiosk') {
+      const area = (await readJson(req)).area ?? null;
+      const problem = presence.setKioskArea(area);
+      if (problem) return send(res, 422, { error: problem });
+      audit(db, by, area ? 'Set which room the kiosk is in' : 'Stopped the kiosk switching by itself');
+      return send(res, 200, presence.choices());
     }
 
     // Home Assistant: the address and token. The token is write-only.
