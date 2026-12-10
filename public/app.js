@@ -1,11 +1,12 @@
 import { startWeather } from './weather.js';
-import { startPeople } from './people.js';
+import { startPeople, reloadMe } from './people.js';
 import { startCalendar, calendarFor, showCalendar } from './calendar.js';
 import { startTodos, todosFor, showTodos } from './todos.js';
 import { startNotes, notesFor, showNotes } from './notes.js';
 import { startNotices, noticesFor } from './notices.js';
 import { startPush } from './push.js';
 import { startAddDevice } from './adddevice.js';
+import { startPresence, presenceFor } from './presence.js';
 import { startDevices, devicesFor, showDevices, openHealth, loadNeeds } from './devices.js';
 import { $, api, pad, toast, wrongPin, MESSAGES, askNewPin, PASSKEY, getPasskey, passkeysWork, setPasskeysHere, showHomeName } from './ui.js';
 
@@ -109,7 +110,9 @@ else pad.close();
 startCalendar();
 startTodos();
 startNotes();
-startDevices(startNotices());
+const live = startNotices();
+startDevices(live);
+startPresence(live, reloadMe);
 startAddDevice();
 startPush();
 // Whenever the person using the screen changes, the greeting and the menu follow.
@@ -122,6 +125,7 @@ startPeople(me, (profile, members) => {
   notesFor(profile);
   noticesFor(profile);
   devicesFor(profile);
+  presenceFor(profile);
   tick();
 });
 startWeather({ api, toast });

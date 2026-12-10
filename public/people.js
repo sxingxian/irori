@@ -1,6 +1,7 @@
 // Who is using this screen, the admin gate on Settings, and Settings, Members.
 // The hub decides every permission; this page only shows what the hub allows.
 import { showLinks, closeLinkSheet, showAppKeys } from './links.js';
+import { renderShare, presenceHtml, loadPresenceChoices, savePresence, startPresenceSettings } from './presence.js';
 import { contactHtml, loadNotify, saveContact, startNotifySettings } from './notifyset.js';
 import { pushOff, pushOn, pushState } from './push.js';
 import { showHa, startHaSettings } from './hasettings.js';
@@ -19,6 +20,8 @@ let me, onChange, stab = 'members', selected = null;
 
 const initial = (name) => esc([...name.trim()][0]?.toUpperCase() ?? '?');
 const elevated = () => me.profile.kind !== 'household' || me.admin;
+
+export const reloadMe = () => refresh();
 
 async function refresh() {
   const r = await api('GET', '/api/me');
@@ -63,6 +66,7 @@ function renderProfiles() {
   $('#prKeys').innerHTML = keys.length ? `<h3>Your passkeys</h3><div class="pps">${keys.map((k) =>
     `<div class="r"><div class="txt">Passkey added ${esc(dayFmt.format(k.createdAt))}<small>${k.lastUsed ? `Last used ${esc(dayFmt.format(k.lastUsed))}` : 'Not used yet'}</small></div><button class="pill" type="button" data-rmkey="${esc(k.id)}" aria-label="Remove this passkey">Remove</button></div>`).join('')}</div>` : '';
   renderPush();
+  renderShare(me.profile);
 }
 
 /* ---------- Phone notifications on this device, from the person's own menu */
@@ -194,6 +198,7 @@ function renderSettings() {
   renderMembers();
   if (stab === 'members' || stab === 'notif') loadNotify(refresh);
   if (stab === 'security') { loadAudit(); loadScreens(); }
+  if (stab === 'members' || stab === 'ints') loadPresenceChoices();
   if (stab === 'ints') { showAppKeys(); showHa(refresh); }
   if (stab === 'ints') showLinks({ box: $('#adminLinks'), owner: 'home', members: me.members, onRefused: (r) => r.error === 'admin_required' && refresh() });
   if (stab === 'ints') showLinks({ box: $('#adminLists'), kind: 'lists', owner: 'home', members: me.members, onRefused: (r) => r.error === 'admin_required' && refresh() });
@@ -296,6 +301,7 @@ function renderMembers() {
    ${m.role === 'child' ? '' : `<h3>Passkeys</h3>
    <div class="r"><div class="txt">${m.passkeys ? `${m.passkeys} passkey${m.passkeys === 1 ? '' : 's'}` : 'None yet'}<small>${m.passkeys ? 'Lost a phone? Remove them all; it also signs out the screens they signed in.' : 'They add their own from their name in the menu, on the hub’s Tailscale name.'}</small></div>${m.passkeys ? '<div class="acts tight"><button class="pill" type="button" data-m="dropKeys">Remove all</button></div>' : ''}</div>`}
    ${contactHtml(m.id)}
+   ${presenceHtml(m.id)}
    <div class="acts">
     <button class="pill solid" type="button" data-m="save">Save</button>
     ${m.role !== 'admin' ? `<button class="pill" type="button" data-m="remove">Remove ${esc(m.name)}</button>` : ''}
@@ -310,6 +316,7 @@ async function memberAction(act) {
     const role = $('#mRole [aria-pressed=true]')?.dataset.role ?? m.role;
     if (role === 'child' && m.role !== 'child' && m.pin === 'set') toast(`${m.name}’s PIN will be cleared. Children switch with a tap.`);
     if (!await saveContact(m.id)) return;
+    if (!await savePresence(m.id)) return;
     r = await adminCall('PATCH', `/api/members/${m.id}`, { name: $('#mName').value, role });
     if (r.status === 200) toast('Saved.');
   } else if (act === 'remove') {
@@ -383,6 +390,7 @@ export function startPeople(first, changed) {
   setPasskeysHere(me.passkeysHere);
   onChange = changed;
 
+  startPresenceSettings();
   $('#prof').addEventListener('click', openProfiles);
   $('#prClose').addEventListener('click', closeProfiles);
   $('#prList').addEventListener('click', (e) => { const k = e.target.closest('[data-to]')?.dataset.to; if (k) switchTo(k); });

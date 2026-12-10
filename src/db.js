@@ -198,6 +198,11 @@ const MIGRATIONS = [
      auth TEXT NOT NULL,
      created_at INTEGER NOT NULL
    ) STRICT;`,
+  // Presence: a member's Home Assistant person, and optionally a sensor whose state is the room they're in
+  // (a Bluetooth room tracker such as Bermuda). Each member can stop sharing where they are.
+  `ALTER TABLE members ADD COLUMN ha_person TEXT;
+   ALTER TABLE members ADD COLUMN ha_room_sensor TEXT;
+   ALTER TABLE members ADD COLUMN share_presence INTEGER NOT NULL DEFAULT 1 CHECK (share_presence IN (0, 1));`,
 ];
 
 export function openDb(file) {
