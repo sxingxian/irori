@@ -369,7 +369,11 @@
  </main>
 
 <div id="editor" class="editor" hidden aria-label="Layout editor" role="dialog" aria-modal="true">
- <svg id="edPlan" class="plan edplan" viewBox="0 0 10 8" aria-label="Floor plan being edited"></svg>
+ <div id="edStage" class="edstage">
+  <canvas id="edGl" aria-label="Floor plan being edited, in 3D" hidden></canvas>
+  <svg id="edPlan" class="plan edplan" viewBox="0 0 10 8" aria-label="Floor plan being edited" hidden></svg>
+  <div id="edLabels" class="edlabels" aria-hidden="true"></div>
+ </div>
  <div class="edbar gl" id="edBar" role="toolbar" aria-label="Layout tools"></div>
  <div class="edside gl pad" id="edSide" aria-live="polite"></div>
  <input type="file" id="planFile" accept="image/*" hidden>

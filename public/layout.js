@@ -3,7 +3,6 @@ import { $, api, esc, toast, askPin, MESSAGES, photoData } from './ui.js';
 /* The Map: the home's floor plan seen from above, and the layout editor where an admin draws it.
    Everything is in metres; the SVG's viewBox does the zooming. The hub validates whatever is saved. */
 
-const NS = 'http://www.w3.org/2000/svg';
 const SNAP = 0.1, END_SNAP = 0.3, HIT = 0.3, DOOR_WIDTHS = [0.7, 0.8, 0.9, 1.2];
 const TOOLS = [['select', 'Select', 'V'], ['walls', 'Wall', 'W'], ['rooms', 'Room', 'R'], ['door', 'Door', 'D'], ['plan', 'Floor plan', 'P']];
 const ICON = {
@@ -63,8 +62,7 @@ function bounds(L) {
   if (!xs.length) return [0, 0, 10, 8];
   return [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)];
 }
-function fit(svg, L, pad = 0.8) {
-  const [x1, z1, x2, z2] = bounds(L);
+function fit(svg, [x1, z1, x2, z2], pad = 0.8) {
   svg.setAttribute('viewBox', `${x1 - pad} ${z1 - pad} ${x2 - x1 + pad * 2} ${z2 - z1 + pad * 2}`);
 }
 
@@ -76,7 +74,7 @@ function showMap() {
   $('#mapEmpty').hidden = !empty;
   $('#mapEmpty').textContent = role === 'admin' ? 'No layout yet. Edit layout to trace your floor plan.' : 'No layout yet. An admin draws it in Edit layout.';
   svg.toggleAttribute('hidden', empty); // an SVG has no .hidden property
-  if (!empty) { draw(svg, L); fit(svg, L); }
+  if (!empty) { draw(svg, L); fit(svg, bounds(L)); }
   const area = (r) => (r.x2 - r.x1) * (r.z2 - r.z1);
   $('#mapRooms').innerHTML = L.rooms.length ? `<h2>Rooms</h2>${[...L.rooms].sort((a, b) => a.name.localeCompare(b.name)).map((r) =>
     `<div class="r"><div class="txt">${esc(r.name)}</div><span class="meta num">${area(r).toFixed(1)} m²</span></div>`).join('')}` : '';
@@ -105,6 +103,34 @@ export function layoutFor(profile) { role = profile.role; if (!ed) showMap(); }
 /* ---------- the editor */
 
 let ed = null; // { L, tool, sel, undo, redo, chain, areas, doorW, cal, dirty }
+let v = null;  // the editor's view: the 3D scene, or the flat drawing on a screen without WebGL
+
+// The flat drawing, for screens that can't do 3D: the same calls as the scene.
+function svgView() {
+  const svg = $('#edPlan');
+  svg.removeAttribute('hidden');
+  const world = (e) => { const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY; const p = pt.matrixTransform(svg.getScreenCTM().inverse()); return { x: p.x, z: p.y }; };
+  const box = () => svg.getAttribute('viewBox').split(' ').map(Number);
+  return {
+    draw: (L, o) => draw(svg, L, { sel: o.sel, grid: true, image: o.image, preview: preview() }),
+    world,
+    zoom(f, e) { const c = world(e), [x, z, w, h] = box(), nw = Math.min(160, Math.max(2, w * f)), k = nw / w; svg.setAttribute('viewBox', `${c.x - (c.x - x) * k} ${c.z - (c.z - z) * k} ${nw} ${h * k}`); },
+    pan(dx, dz) { const [x, z, w, h] = box(); svg.setAttribute('viewBox', `${x - dx} ${z - dz} ${w} ${h}`); },
+    fit: (b, pad) => fit(svg, b, pad),
+    resize() {}, dispose() { svg.setAttribute('hidden', ''); },
+  };
+}
+
+// The 3D scene, loaded only when someone edits: three.js is large and the other screens don't need it.
+async function glView() {
+  try {
+    const { createScene } = await import('./scene.js');
+    const sc = createScene($('#edGl'), $('#edLabels'));
+    if (sc) { $('#edGl').hidden = false; return sc; }
+  } catch {}
+  toast('This screen can’t draw in 3D, so the editor is flat here.');
+  return svgView();
+}
 
 // Settings must be open: the same admin unlock as Settings.
 async function adminCall(method, path, body) {
@@ -123,12 +149,15 @@ async function openEditor() {
   ed = { L: structuredClone(saved.layout), version: saved.version, image: saved.image, tool: saved.layout.walls.length || saved.image ? 'select' : 'plan', sel: null, undo: [], redo: [], chain: null, areas: c.areas, doorW: 0.9, cal: null, dirty: false, hover: null };
   $('#editor').hidden = false;
   document.body.classList.add('editing');
-  fit($('#edPlan'), ed.L, 2);
+  v ??= await glView();
+  v.resize();
+  v.fit(bounds(ed.L), 2);
   render();
 }
 
 function close() {
   ed = null;
+  $('#edLabels').replaceChildren();
   $('#editor').hidden = true;
   document.body.classList.remove('editing');
   showMap();
@@ -168,7 +197,7 @@ function preview() {
 }
 
 // While the pointer moves only the drawing changes; the side panel keeps its focus and typing.
-const plan = () => draw($('#edPlan'), ed.L, { sel: ed.sel, grid: true, image: ed.image, preview: preview() });
+const plan = () => v.draw(ed.L, { sel: ed.sel, image: ed.image, imgSize, chain: ed.chain, hover: ed.hover, rect: ed.drag?.rect, cal: ed.cal?.pts ?? [], tool: ed.tool });
 function render() {
   if (!ed) return;
   plan();
@@ -220,12 +249,7 @@ function side() {
 
 /* pointer: world coordinates, snapping, hit tests */
 
-function world(e) {
-  const svg = $('#edPlan'), pt = svg.createSVGPoint();
-  pt.x = e.clientX; pt.y = e.clientY;
-  const p = pt.matrixTransform(svg.getScreenCTM().inverse());
-  return { x: p.x, z: p.y };
-}
+const world = (e) => v.world(e);
 function snapped(p, from = null) {
   let x = snap(clamp(p.x)), z = snap(clamp(p.z));
   for (const w of ed.L.walls) for (const [ex, ez] of [[w.x1, w.z1], [w.x2, w.z2]]) if (Math.hypot(p.x - ex, p.z - ez) < END_SNAP) return { x: ex, z: ez };
@@ -266,23 +290,10 @@ function addDoor(p) {
   change(() => { const d = { id: uid('d'), wall: best.w.id, t, w: ed.doorW }; ed.L.doors.push(d); ed.sel = d.id; });
 }
 
-/* panning and zooming the viewBox */
-
-function zoom(f, cx, cz) {
-  const svg = $('#edPlan'), [x, z, w, h] = svg.getAttribute('viewBox').split(' ').map(Number);
-  const nw = Math.min(160, Math.max(2, w * f)), k = nw / w;
-  svg.setAttribute('viewBox', `${cx - (cx - x) * k} ${cz - (cz - z) * k} ${nw} ${h * k}`);
-}
-function pan(dx, dz) {
-  const svg = $('#edPlan'), [x, z, w, h] = svg.getAttribute('viewBox').split(' ').map(Number);
-  svg.setAttribute('viewBox', `${x - dx} ${z - dz} ${w} ${h}`);
-}
-
 const pointers = new Map();
 function down(e) {
   if (!ed) return;
-  const svg = $('#edPlan');
-  svg.setPointerCapture(e.pointerId);
+  e.currentTarget.setPointerCapture(e.pointerId);
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (pointers.size === 2) { ed.drag = { pinch: true }; return; }
   if (e.button === 1 || e.button === 2) { ed.drag = { pan: world(e) }; return; }
@@ -308,13 +319,12 @@ function move(e) {
     const [a, b] = [...pointers.values()], before = Math.hypot(a.x - b.x, a.y - b.y);
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const [c, d] = [...pointers.values()], after = Math.hypot(c.x - d.x, c.y - d.y);
-    const m = world({ clientX: (c.x + d.x) / 2, clientY: (c.y + d.y) / 2 });
-    if (after > 0) zoom(before / after, m.x, m.z);
+    if (after > 0) v.zoom(before / after, { clientX: (c.x + d.x) / 2, clientY: (c.y + d.y) / 2 });
     return;
   }
   if (prev) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   const p = world(e), g = ed.drag;
-  if (g?.pan) { pan(p.x - g.pan.x, p.z - g.pan.z); return; }
+  if (g?.pan) { v.pan(p.x - g.pan.x, p.z - g.pan.z); return; }
   if (g?.move) {
     const s = find(g.move), dx = snap(p.x - g.start.x), dz = snap(p.z - g.start.z), o = g.orig;
     if (kind(g.move) === 'door') { const w = ed.L.walls.find((x) => x.id === s.wall), half = s.w / 2 / len(w); s.t = Math.min(1 - half, Math.max(half, onWall(w, p.x, p.z).t)); }
@@ -385,7 +395,7 @@ async function pickPlan() {
   await loadImageSize();
   // A first guess: the picture is about 15 m across. Setting the scale fixes it.
   change(() => { ed.L.plan = { scale: r2(15 / imgSize[0] * 10000) / 10000 || 0.01, x: 0, z: 0, opacity: ed.L.plan?.opacity ?? 0.5 }; });
-  fit($('#edPlan'), ed.L, 1);
+  v.fit(bounds(ed.L), 1);
   render();
 }
 
@@ -458,20 +468,21 @@ function cancel(btn) {
 export function startLayout(live) {
   live.addEventListener('layout', () => { if (!ed) load(); });
   $('#editMap').addEventListener('click', openEditor);
-  const svg = $('#edPlan');
+  const svg = $('#edStage');
   svg.addEventListener('pointerdown', down);
   svg.addEventListener('pointermove', move);
   svg.addEventListener('pointerup', up);
   svg.addEventListener('pointercancel', (e) => { pointers.delete(e.pointerId); if (ed) ed.drag = null; });
   svg.addEventListener('pointerleave', () => { if (ed && !ed.drag) { ed.hover = null; plan(); } });
   svg.addEventListener('contextmenu', (e) => e.preventDefault());
-  svg.addEventListener('wheel', (e) => { if (!ed) return; e.preventDefault(); const p = world(e); zoom(Math.exp(e.deltaY * 0.0015), p.x, p.z); }, { passive: false });
+  svg.addEventListener('wheel', (e) => { if (!ed) return; e.preventDefault(); v.zoom(Math.exp(e.deltaY * 0.0015), e); }, { passive: false });
+  addEventListener('resize', () => { if (ed) v.resize(); });
   $('#edBar').addEventListener('click', (e) => {
     const t = e.target.closest('[data-tool]')?.dataset.tool, a = e.target.closest('[data-ed]');
     if (t) return setTool(t);
     if (a?.dataset.ed === 'undo') step(ed.undo, ed.redo);
     if (a?.dataset.ed === 'redo') step(ed.redo, ed.undo);
-    if (a?.dataset.ed === 'fit') fit(svg, ed.L, 2);
+    if (a?.dataset.ed === 'fit') v.fit(bounds(ed.L), 2);
     if (a?.dataset.ed === 'save') save();
     if (a?.dataset.ed === 'cancel') cancel(a);
   });

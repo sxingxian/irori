@@ -71,3 +71,12 @@ test('the layout: everyone but guests reads it, admins save it, and a stale save
   await call('POST', '/api/profile', { to: 'guest' }, cookie);
   assert.equal((await call('GET', '/api/layout', undefined, cookie)).status, 403);
 });
+
+test('the vendored three.js is the release it claims to be', async () => {
+  const { createHash } = await import('node:crypto');
+  const { readFileSync } = await import('node:fs');
+  const sum = (f) => createHash('sha256').update(readFileSync(new URL(`../public/vendor/three-0.187.0/${f}`, import.meta.url))).digest('hex');
+  // From the npm tarball three@0.187.0, build/. Change these only together with the folder name.
+  assert.equal(sum('three.module.js'), '104f56145899722094556490d787aae0617cc2fc3382f31df02d724ea1aee341');
+  assert.equal(sum('three.core.js'), '613e370f76638fdef83926642bf256dc9615684922de1ce1f63a8583e5d78578');
+});

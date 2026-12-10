@@ -99,8 +99,10 @@ async function serveStatic(req, res, publicDir) {
   if (path.includes('\0') || !file.startsWith(publicDir + sep)) return send(res, 404, { error: 'not_found' });
   try {
     const data = await readFile(file);
-    // shortcut: no-cache on everything (browser revalidates); add hashed file names if the Pi gets slow.
-    send(res, 200, data, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-cache' });
+    // shortcut: no-cache on our own files (browser revalidates); add hashed file names if the Pi gets slow.
+    // Vendored libraries sit in folders named by version, so they never change and can be kept for good.
+    const cache = path.startsWith('/vendor/') ? 'public, max-age=31536000, immutable' : 'no-cache';
+    send(res, 200, data, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': cache });
   } catch {
     send(res, 404, { error: 'not_found' });
   }
