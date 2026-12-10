@@ -2,8 +2,9 @@
 // optional picture of the plan to trace over. One layout per home, saved whole with a version so two admins
 // editing at once can't silently overwrite each other.
 import { getSetting, setSetting } from './db.js';
+import { CAT, mountsOf } from '../public/furniture.js';
 
-const LIMIT = { walls: 400, rooms: 60, doors: 200 };
+const LIMIT = { walls: 400, rooms: 60, doors: 200, furn: 600 };
 const SIZE = 100; // metres; nothing in a home is further from the corner than this
 export const DOOR_WIDTHS = [0.7, 0.8, 0.9, 1.2];
 const ID = /^[a-z][a-z0-9]{1,15}$/;
@@ -11,16 +12,16 @@ const AREA = /^[\w-]{1,64}$/;
 const NAME_BAD = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
 
 const m = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= SIZE ? Math.round(v * 100) / 100 : null);
-const EMPTY = { walls: [], rooms: [], doors: [], plan: null };
+const EMPTY = { walls: [], rooms: [], doors: [], furn: [], plan: null };
 
 // Takes only what it knows, rounds to the centimetre, and refuses anything out of range.
 export function cleanLayout(x) {
   if (!x || typeof x !== 'object') return null;
-  const { walls, rooms, doors, plan = null } = x;
-  if (![walls, rooms, doors].every(Array.isArray) || walls.length > LIMIT.walls || rooms.length > LIMIT.rooms || doors.length > LIMIT.doors) return null;
+  const { walls, rooms, doors, furn = [], plan = null } = x; // layouts saved before furniture have none
+  if (![walls, rooms, doors, furn].every(Array.isArray) || walls.length > LIMIT.walls || rooms.length > LIMIT.rooms || doors.length > LIMIT.doors || furn.length > LIMIT.furn) return null;
   const ids = new Set();
   const fresh = (id) => typeof id === 'string' && ID.test(id) && !ids.has(id) && ids.add(id);
-  const out = { walls: [], rooms: [], doors: [], plan: null };
+  const out = { walls: [], rooms: [], doors: [], furn: [], plan: null };
   for (const w of walls) {
     const [x1, z1, x2, z2] = [m(w?.x1), m(w?.z1), m(w?.x2), m(w?.z2)];
     if (!fresh(w?.id) || [x1, z1, x2, z2].includes(null) || Math.hypot(x2 - x1, z2 - z1) < 0.05) return null;
@@ -38,6 +39,11 @@ export function cleanLayout(x) {
   for (const d of doors) {
     if (!fresh(d?.id) || !wallIds.has(d?.wall) || !(typeof d.t === 'number' && d.t >= 0 && d.t <= 1) || !DOOR_WIDTHS.includes(d.w)) return null;
     out.doors.push({ id: d.id, wall: d.wall, t: Math.round(d.t * 1000) / 1000, w: d.w });
+  }
+  for (const f of furn) {
+    const [fx, fz] = [m(f?.x), m(f?.z)];
+    if (!fresh(f?.id) || !Object.hasOwn(CAT, f?.t) || fx === null || fz === null || ![0, 1, 2, 3].includes(f.r) || !mountsOf(f.t).includes(f.m)) return null;
+    out.furn.push({ id: f.id, t: f.t, x: fx, z: fz, r: f.r, m: f.m });
   }
   if (plan !== null) {
     const ok = plan && typeof plan.scale === 'number' && plan.scale > 0.0005 && plan.scale <= 1 && [plan.x, plan.z].every((v) => typeof v === 'number' && Math.abs(v) <= SIZE)

@@ -1,20 +1,22 @@
 import { $, api, esc, toast, askPin, MESSAGES, photoData } from './ui.js';
+import { CAT, GROUPS, MOUNTS, mountsOf, extent, wallSnap } from './furniture.js';
 
 /* The Map: the home's floor plan seen from above, and the layout editor where an admin draws it.
    Everything is in metres; the SVG's viewBox does the zooming. The hub validates whatever is saved. */
 
 const SNAP = 0.1, END_SNAP = 0.3, HIT = 0.3, DOOR_WIDTHS = [0.7, 0.8, 0.9, 1.2];
-const TOOLS = [['select', 'Select', 'V'], ['walls', 'Wall', 'W'], ['rooms', 'Room', 'R'], ['door', 'Door', 'D'], ['plan', 'Floor plan', 'P']];
+const TOOLS = [['select', 'Select', 'V'], ['walls', 'Wall', 'W'], ['rooms', 'Room', 'R'], ['door', 'Door', 'D'], ['furn', 'Furniture', 'F'], ['plan', 'Floor plan', 'P']];
 const ICON = {
   select: '<path d="M5 3l14 7-6.5 2L10 19z"/>', walls: '<circle cx="5" cy="19" r="2"/><circle cx="19" cy="5" r="2"/><path d="M6.5 17.5l11-11"/>',
   rooms: '<rect x="4" y="4" width="16" height="16" rx="1.5"/><path d="M4 12h7v8"/>', door: '<path d="M3 20h18"/><path d="M6 20V5"/><path d="M6 5a14 14 0 0 1 13 15"/>',
+  furn: '<path d="M5 11V8a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v3"/><path d="M3 11h18v5H3z"/><path d="M5 16v2M19 16v2"/>',
   plan: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 15l5-5 5 5 3-3 5 5"/>', undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
   redo: '<path d="M15 14l5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/>', fit: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>', done: '<path d="M5 12l5 5 9-10"/>',
 };
 const icon = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
 
-let saved = { layout: { walls: [], rooms: [], doors: [], plan: null }, version: 0, image: null };
+let saved = { layout: { walls: [], rooms: [], doors: [], furn: [], plan: null }, version: 0, image: null };
 let role = 'household', imgSize = null;
 
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -50,8 +52,9 @@ function draw(svg, L, { sel = null, grid = false, image = null, preview = '' } =
   }).join('');
   const roomSvg = L.rooms.map((r) => `<g class="room${sel === r.id ? ' sel' : ''}" data-id="${r.id}"><rect x="${r.x1}" y="${r.z1}" width="${r.x2 - r.x1}" height="${r.z2 - r.z1}" rx=".06"/>
     <text x="${(r.x1 + r.x2) / 2}" y="${(r.z1 + r.z2) / 2}">${esc(r.name)}</text></g>`).join('');
+  const furnSvg = L.furn.map((f) => { const [hw, hd] = extent(f); return `<rect class="m-${f.m}${sel === f.id ? ' sel' : ''}" x="${f.x - hw}" y="${f.z - hd}" width="${hw * 2}" height="${hd * 2}" rx=".04"/>`; }).join('');
   const img = image && L.plan && imgSize ? `<image href="/api/layout/image?v=${Number(image)}" x="${L.plan.x}" y="${L.plan.z}" width="${imgSize[0] * L.plan.scale}" height="${imgSize[1] * L.plan.scale}" opacity="${L.plan.opacity}" preserveAspectRatio="none"/>` : '';
-  svg.innerHTML = `${grid ? '<defs><pattern id="g1" width="1" height="1" patternUnits="userSpaceOnUse"><path d="M1 0H0V1"/></pattern></defs><rect class="grid" x="-50" y="-50" width="200" height="200" fill="url(#g1)"/>' : ''}${img}<g class="rooms">${roomSvg}</g><g class="walls">${wallSvg}</g><g class="pre">${preview}</g>`;
+  svg.innerHTML = `${grid ? '<defs><pattern id="g1" width="1" height="1" patternUnits="userSpaceOnUse"><path d="M1 0H0V1"/></pattern></defs><rect class="grid" x="-50" y="-50" width="200" height="200" fill="url(#g1)"/>' : ''}${img}<g class="rooms">${roomSvg}</g><g class="furn">${furnSvg}</g><g class="walls">${wallSvg}</g><g class="pre">${preview}</g>`;
 }
 
 function bounds(L) {
@@ -146,7 +149,7 @@ async function openEditor() {
   if (c.status !== 200) return toast(MESSAGES[c.error] ?? 'That did not work. Try again.');
   await load();
   if (saved.image) await loadImageSize();
-  ed = { L: structuredClone(saved.layout), version: saved.version, image: saved.image, tool: saved.layout.walls.length || saved.image ? 'select' : 'plan', sel: null, undo: [], redo: [], chain: null, areas: c.areas, doorW: 0.9, cal: null, dirty: false, hover: null };
+  ed = { L: structuredClone(saved.layout), version: saved.version, image: saved.image, tool: saved.layout.walls.length || saved.image ? 'select' : 'plan', sel: null, undo: [], redo: [], chain: null, areas: c.areas, doorW: 0.9, cal: null, dirty: false, hover: null, arm: null };
   $('#editor').hidden = false;
   document.body.classList.add('editing');
   v ??= await glView();
@@ -182,8 +185,8 @@ function step(from, to) {
   render();
 }
 
-const find = (id) => id && (ed.L.walls.find((x) => x.id === id) ?? ed.L.rooms.find((x) => x.id === id) ?? ed.L.doors.find((x) => x.id === id));
-const kind = (id) => (id?.[0] === 'w' ? 'wall' : id?.[0] === 'r' ? 'room' : id?.[0] === 'd' ? 'door' : null);
+const find = (id) => id && (ed.L.walls.find((x) => x.id === id) ?? ed.L.rooms.find((x) => x.id === id) ?? ed.L.doors.find((x) => x.id === id) ?? ed.L.furn.find((x) => x.id === id));
+const kind = (id) => ({ w: 'wall', r: 'room', d: 'door', f: 'furn' })[id?.[0]] ?? null;
 
 function preview() {
   const p = ed.hover;
@@ -214,7 +217,10 @@ function side() {
   const s = find(ed.sel), k = kind(ed.sel);
   const del = (what) => `<div class="acts"><button class="pill" type="button" data-ed="remove">Remove ${what}</button></div>`;
   let h = `<h2>${TOOLS.find((t) => t[0] === ed.tool)[1]}</h2>`;
-  if (s && k === 'room') {
+  if (ed.tool === 'furn') return h + (s && k === 'furn' ? furnSide(s) : '') + catalogue();
+  if (s && k === 'furn') {
+    h += furnSide(s);
+  } else if (s && k === 'room') {
     h += `<label class="lbl" for="rmName">Name</label><input class="f" id="rmName" maxlength="30" value="${esc(s.name)}">
       <label class="lbl" for="rmArea">Home Assistant room</label><select class="f" id="rmArea"><option value="">Not linked</option>${ed.areas.map((a) => `<option value="${esc(a.id)}" ${a.id === s.area ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>
       <div class="two"><div><label class="lbl" for="rmW">Width (m)</label><input class="f num" id="rmW" inputmode="decimal" value="${r2(s.x2 - s.x1)}"></div><div><label class="lbl" for="rmD">Depth (m)</label><input class="f num" id="rmD" inputmode="decimal" value="${r2(s.z2 - s.z1)}"></div></div>
@@ -224,7 +230,7 @@ function side() {
   } else if (s && k === 'door') {
     h += `<h3>Width (cm)</h3><div class="tabs" role="group" aria-label="Door width in centimetres">${DOOR_WIDTHS.map((v) => `<button class="pill" type="button" data-doorw="${v}" aria-pressed="${s.w === v}">${v * 100}</button>`).join('')}</div>${del('door')}`;
   } else if (ed.tool === 'select') {
-    h += '<p class="meta">Tap a wall, room or door to change it, then drag to move it. Drag empty space to move around; pinch or scroll to zoom.</p><p class="meta keys">V W R D P switch tools · Delete removes · arrows nudge · Esc stops</p>';
+    h += '<p class="meta">Tap a wall, room, door or piece of furniture to change it, then drag to move it. Drag empty space to move around; pinch or scroll to zoom.</p><p class="meta keys">V W R D F P switch tools · Delete removes · arrows nudge · Esc stops</p>';
   } else if (ed.tool === 'walls') {
     h += ed.chain
       ? `<p class="meta">Tap the next corner, or type the next wall’s length and press Enter. It goes towards your pointer.</p><label class="lbl" for="wNext">Next wall (m)</label><input class="f num" id="wNext" inputmode="decimal" placeholder="3.2"><div class="acts"><button class="pill" type="button" data-ed="endChain">Finish walls</button></div>`
@@ -247,6 +253,22 @@ function side() {
   return h;
 }
 
+// A placed piece: where it's mounted, and turning, copying or removing it.
+function furnSide(f) {
+  const c = CAT[f.t], ms = mountsOf(f.t), room = ed.L.rooms.find((r) => f.x >= r.x1 && f.x <= r.x2 && f.z >= r.z1 && f.z <= r.z2);
+  return `<h3>${esc(c.name)}</h3><p class="meta">${MOUNTS[f.m]}${room ? ` · ${esc(room.name)}` : ''}</p>
+    ${ms.length > 1 ? `<div class="tabs" role="group" aria-label="Where it’s mounted">${ms.map((m) => `<button class="pill" type="button" data-mount="${m}" aria-pressed="${f.m === m}">${MOUNTS[m]}</button>`).join('')}</div>` : ''}
+    <div class="acts">${f.m === 'wall' ? '' : '<button class="pill" type="button" data-ed="turn">Turn 90°</button>'}<button class="pill" type="button" data-ed="dup">Duplicate</button><button class="pill" type="button" data-ed="remove">Remove</button></div>`;
+}
+function catalogue() {
+  const a = ed.arm && CAT[ed.arm];
+  const hint = !a ? 'Pick a piece, then tap where it goes. Tap a placed piece to change or move it.'
+    : a.m?.[0] === 'wall' ? `Tap near a wall to hang the ${a.name.toLowerCase()}. Keep tapping to add more; Esc stops.`
+      : `Tap where the ${a.name.toLowerCase()} goes. Keep tapping to add more; Esc stops.`;
+  return `<p class="meta">${esc(hint)}</p>${GROUPS.map((g, i) => `<h3>${g}</h3><div class="chips">${Object.entries(CAT).filter(([, c]) => c.g === i)
+    .map(([k, c]) => `<button class="pill chip" type="button" data-arm="${k}" aria-pressed="${ed.arm === k}">${esc(c.name)}</button>`).join('')}</div>`).join('')}`;
+}
+
 /* pointer: world coordinates, snapping, hit tests */
 
 const world = (e) => v.world(e);
@@ -259,7 +281,15 @@ function snapped(p, from = null) {
   }
   return { x: r2(x), z: r2(z) };
 }
+// The smallest piece of furniture under a point: a coffee machine before the counter it stands on.
+function hitFurn(p) {
+  const size = (f) => extent(f).reduce((a, b) => a * b);
+  return ed.L.furn.filter((f) => { const [hw, hd] = extent(f); return Math.abs(p.x - f.x) <= hw + 0.05 && Math.abs(p.z - f.z) <= hd + 0.05; })
+    .sort((a, b) => size(a) - size(b))[0]?.id ?? null;
+}
 function hit(p) {
+  const f = hitFurn(p);
+  if (f) return f;
   let best = null;
   for (const d of ed.L.doors) {
     const w = ed.L.walls.find((x) => x.id === d.wall), l = len(w);
@@ -298,8 +328,10 @@ function down(e) {
   if (pointers.size === 2) { ed.drag = { pinch: true }; return; }
   if (e.button === 1 || e.button === 2) { ed.drag = { pan: world(e) }; return; }
   const p = world(e);
-  if (ed.tool === 'select') {
-    const id = hit(p);
+  const onFurn = ed.tool === 'furn' && !ed.arm && hitFurn(p); // with a piece picked, every tap places one
+  if (ed.tool === 'furn' && !onFurn) { ed.drag = ed.arm ? { place: true } : { pan: p }; if (!ed.arm && ed.sel) { ed.sel = null; render(); } return; }
+  if (ed.tool === 'select' || onFurn) {
+    const id = onFurn || hit(p);
     ed.sel = id;
     const s = find(id);
     ed.drag = s ? { move: id, start: p, before: JSON.stringify(ed.L), orig: structuredClone(s) } : { pan: p };
@@ -327,9 +359,10 @@ function move(e) {
   if (g?.pan) { v.pan(p.x - g.pan.x, p.z - g.pan.z); return; }
   if (g?.move) {
     const s = find(g.move), dx = snap(p.x - g.start.x), dz = snap(p.z - g.start.z), o = g.orig;
-    if (kind(g.move) === 'door') { const w = ed.L.walls.find((x) => x.id === s.wall), half = s.w / 2 / len(w); s.t = Math.min(1 - half, Math.max(half, onWall(w, p.x, p.z).t)); }
+    if (kind(g.move) === 'furn') { const at = { ...s, x: r2(clamp(o.x + dx)), z: r2(clamp(o.z + dz)) }; if (wallSnap(at, ed.L.walls)) Object.assign(s, at); }
+    else if (kind(g.move) === 'door') { const w = ed.L.walls.find((x) => x.id === s.wall), half = s.w / 2 / len(w); s.t = Math.min(1 - half, Math.max(half, onWall(w, p.x, p.z).t)); }
     else for (const k of ['x1', 'x2']) s[k] = r2(clamp(o[k] + dx));
-    if (kind(g.move) !== 'door') for (const k of ['z1', 'z2']) s[k] = r2(clamp(o[k] + dz));
+    if (['wall', 'room'].includes(kind(g.move))) for (const k of ['z1', 'z2']) s[k] = r2(clamp(o[k] + dz));
     g.moved = true;
     plan();
     return;
@@ -367,6 +400,13 @@ function up(e) {
     return;
   }
   if (g.door) addDoor(p);
+  if (g.place) place(p);
+}
+
+function place(p) {
+  const f = { id: uid('f'), t: ed.arm, x: r2(clamp(snap(p.x))), z: r2(clamp(snap(p.z))), r: 0, m: mountsOf(ed.arm)[0] };
+  if (!wallSnap(f, ed.L.walls)) return toast('Tap nearer a wall: this hangs on one.');
+  change(() => { ed.L.furn.push(f); ed.sel = f.id; });
 }
 
 /* the side panel and the bar */
@@ -407,8 +447,15 @@ function sideAction(a, el) {
       if (k === 'wall') { ed.L.walls = ed.L.walls.filter((x) => x.id !== s.id); ed.L.doors = ed.L.doors.filter((d) => d.wall !== s.id); }
       if (k === 'room') ed.L.rooms = ed.L.rooms.filter((x) => x.id !== s.id);
       if (k === 'door') ed.L.doors = ed.L.doors.filter((x) => x.id !== s.id);
+      if (k === 'furn') ed.L.furn = ed.L.furn.filter((x) => x.id !== s.id);
       ed.sel = null;
     });
+  }
+  if (a === 'turn' && s) change(() => { s.r = (s.r + 1) % 4; });
+  if (a === 'dup' && s) {
+    const n = { ...s, id: uid('f'), x: r2(clamp(s.x + 0.5)), z: r2(clamp(s.z + 0.5)) };
+    wallSnap(n, ed.L.walls);
+    change(() => { ed.L.furn.push(n); ed.sel = n.id; });
   }
   if (a === 'endChain') { ed.chain = null; ed.hover = null; render(); }
   if (a === 'pickPlan') $('#planFile').click();
@@ -458,7 +505,7 @@ function typedWall(v) {
   $('#wNext')?.focus();
 }
 
-function setTool(k) { ed.tool = k; ed.chain = null; ed.cal = null; ed.hover = null; if (k !== 'select') ed.sel = null; render(); }
+function setTool(k) { ed.tool = k; ed.chain = null; ed.cal = null; ed.hover = null; ed.arm = null; if (k !== 'select') ed.sel = null; render(); }
 
 function cancel(btn) {
   if (ed.dirty && !btn?.dataset.armed) { if (btn) { btn.dataset.armed = '1'; btn.querySelector('span').textContent = 'Discard?'; } return; }
@@ -492,20 +539,31 @@ export function startLayout(live) {
     if (w) { const s = find(ed.sel), l = len(ed.L.walls.find((x) => x.id === s.wall)); if (l < Number(w) + 0.1) return toast('That wall is too short for this door.'); change(() => { s.w = Number(w); }); }
     if (nw) { ed.doorW = Number(nw); render(); }
     if (pk) { ed.tool = 'select'; ed.sel = pk; render(); }
+    const arm = e.target.closest('[data-arm]')?.dataset.arm, mt = e.target.closest('[data-mount]')?.dataset.mount;
+    if (arm) { ed.arm = ed.arm === arm ? null : arm; ed.sel = null; render(); }
+    if (mt) {
+      const f = find(ed.sel), at = { ...f, m: mt };
+      if (!wallSnap(at, ed.L.walls)) return toast('Move it nearer a wall first.');
+      change(() => Object.assign(f, at));
+    }
   });
   $('#edSide').addEventListener('change', (e) => fieldChange(e.target));
   $('#edSide').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id === 'wNext') typedWall(parseFloat(e.target.value)); if (e.key === 'Enter' && e.target.id === 'calLen') sideAction('calApply'); });
   $('#planFile').addEventListener('change', pickPlan);
   document.addEventListener('keydown', (e) => {
     if (!ed || e.target.closest('input,select,textarea')) return;
-    const keyTool = { v: 'select', w: 'walls', r: 'rooms', d: 'door', p: 'plan' }[e.key.toLowerCase()];
+    const keyTool = { v: 'select', w: 'walls', r: 'rooms', d: 'door', f: 'furn', p: 'plan' }[e.key.toLowerCase()];
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); return e.shiftKey ? step(ed.redo, ed.undo) : step(ed.undo, ed.redo); }
     if (keyTool && !e.ctrlKey && !e.metaKey) return setTool(keyTool);
-    if (e.key === 'Escape') { ed.chain = null; ed.cal = null; ed.sel = null; ed.hover = null; return render(); }
+    if (e.key === 'Escape') { ed.chain = null; ed.cal = null; ed.sel = null; ed.hover = null; ed.arm = null; return render(); }
     if ((e.key === 'Delete' || e.key === 'Backspace') && ed.sel) return sideAction('remove');
     const nudge = { ArrowLeft: [-SNAP, 0], ArrowRight: [SNAP, 0], ArrowUp: [0, -SNAP], ArrowDown: [0, SNAP] }[e.key];
     const s = find(ed.sel);
-    if (nudge && s && kind(s.id) !== 'door') {
+    if (nudge && s && kind(s.id) === 'furn') {
+      e.preventDefault();
+      const at = { ...s, x: r2(clamp(s.x + nudge[0])), z: r2(clamp(s.z + nudge[1])) };
+      if (wallSnap(at, ed.L.walls)) change(() => Object.assign(s, at));
+    } else if (nudge && s && kind(s.id) !== 'door') {
       e.preventDefault();
       change(() => { for (const k of ['x1', 'x2']) s[k] = r2(clamp(s[k] + nudge[0])); for (const k of ['z1', 'z2']) s[k] = r2(clamp(s[k] + nudge[1])); });
     }
