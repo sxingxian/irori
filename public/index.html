@@ -316,6 +316,8 @@
       <button class="pill" type="submit">Save</button>
      </form>
      <p class="meta" id="homeNote">Up to 6 characters, for every screen in the home.</p>
+     <div id="bgSet"></div>
+     <input type="file" id="bgFile" accept="image/*" hidden>
      <h3>Appearance <span class="mute">· this screen only</span></h3>
      <div class="tabs" role="group" aria-label="Appearance" id="theme">
       <button class="pill" type="button" data-theme="auto">Auto</button>
@@ -395,6 +397,7 @@
   <div id="prKeys"></div>
   <div id="prPush" aria-live="polite"></div>
   <div id="prWhere"></div>
+  <div id="prBg"></div>
   <div class="acts">
    <button class="pill" type="button" id="prPin" hidden>Change my PIN</button>
    <button class="pill" type="button" id="prKey" hidden>Add a passkey</button>

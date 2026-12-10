@@ -29,7 +29,7 @@ svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-l
 .num{font-variant-numeric:tabular-nums}
 .meta{font-size:14px;color:var(--mute);margin-top:6px;max-width:52ch}
 
-#bg{position:fixed;inset:0;z-index:0;pointer-events:none}
+#bg{position:fixed;inset:0;z-index:0;pointer-events:none;overflow:hidden}
 
 /* the one glass material */
 .gl{border-radius:var(--r);background:var(--lg-sheen),var(--glass);-webkit-backdrop-filter:blur(18px) saturate(1.8) brightness(1.06);backdrop-filter:blur(18px) saturate(1.8) brightness(1.06);box-shadow:var(--lg-rim),var(--lg-lift)}
@@ -332,3 +332,23 @@ body.back{display:grid;place-items:center;min-height:100vh;padding:24px}body.bac
 @media (prefers-reduced-motion:reduce){.wait i{animation:none;width:100%;opacity:.25}}
 @media (max-width:430px){.rail .hchip{width:32px;font-size:11px}.rail .hchip .w{display:none}}
 .ppl{display:flex;gap:12px;align-items:center;padding:10px 0}.ppl+.ppl{border-top:1px solid var(--step2)}.ppl small{display:block;color:var(--mute);font-size:13px}.ppl.away{opacity:.6}
+
+/* Backgrounds: a dimmed photo, or three soft pools of colour drifting slowly. Transform only, so it stays on the
+   compositor; paused in Lite mode and for reduced motion. */
+#bg::before{content:'';position:absolute;inset:0;background:var(--photo,none) center/cover no-repeat;opacity:0;transition:opacity .6s var(--ease)}
+[data-bg=photo] #bg::before{opacity:.32}
+#bg::after{content:'';position:absolute;inset:-30%;opacity:0;transition:opacity .6s var(--ease);will-change:transform;
+ background:radial-gradient(38% 42% at 30% 35%,var(--g1),transparent 70%),radial-gradient(34% 40% at 70% 62%,var(--g2),transparent 70%),radial-gradient(28% 34% at 58% 22%,var(--g3),transparent 70%)}
+[data-bg=gradient] #bg::after{opacity:1;animation:drift 46s ease-in-out infinite alternate}
+@keyframes drift{0%{transform:translate3d(-6%,-4%,0) rotate(0) scale(1)}50%{transform:translate3d(5%,3%,0) rotate(14deg) scale(1.08)}100%{transform:translate3d(-2%,6%,0) rotate(-8deg) scale(1.03)}}
+[data-lite] #bg::after{animation-play-state:paused}
+@media (prefers-reduced-motion:reduce){#bg::after{animation:none}}
+:root[data-grad=ember],.gp-ember{--g1:light-dark(rgba(242,184,64,.26),rgba(255,190,90,.22));--g2:light-dark(rgba(70,110,170,.18),rgba(90,125,195,.22));--g3:light-dark(rgba(200,110,90,.14),rgba(205,105,85,.15))}
+:root[data-grad=dusk],.gp-dusk{--g1:light-dark(rgba(150,100,210,.2),rgba(170,120,230,.24));--g2:light-dark(rgba(210,100,140,.16),rgba(230,120,160,.18));--g3:light-dark(rgba(80,80,180,.16),rgba(90,90,200,.2))}
+:root[data-grad=sea],.gp-sea{--g1:light-dark(rgba(40,150,170,.2),rgba(60,170,190,.22));--g2:light-dark(rgba(60,110,190,.18),rgba(70,120,210,.22));--g3:light-dark(rgba(90,180,170,.14),rgba(120,210,200,.14))}
+:root[data-grad=forest],.gp-forest{--g1:light-dark(rgba(80,150,80,.18),rgba(110,180,110,.2));--g2:light-dark(rgba(170,150,60,.16),rgba(200,180,90,.16));--g3:light-dark(rgba(50,120,100,.16),rgba(60,130,110,.2))}
+:root[data-grad=mono],.gp-mono{--g1:light-dark(rgba(0,0,0,.08),rgba(255,255,255,.08));--g2:light-dark(rgba(0,0,0,.05),rgba(255,255,255,.05));--g3:light-dark(rgba(0,0,0,.06),rgba(255,255,255,.06))}
+.gsws{display:flex;flex-wrap:wrap;gap:10px;margin-top:12px}.gsw{display:grid;justify-items:center;gap:6px;font-size:13px;color:var(--mute);min-width:56px}
+.gsw i{display:block;width:44px;height:44px;border-radius:50%;background:radial-gradient(70% 70% at 30% 30%,var(--g1),transparent 70%),radial-gradient(70% 70% at 70% 70%,var(--g2),transparent 70%),radial-gradient(60% 60% at 60% 20%,var(--g3),transparent 70%),var(--solid);box-shadow:inset 0 0 0 1px var(--step2)}
+.gsw[aria-pressed=true]{color:var(--ink)}.gsw[aria-pressed=true] i{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--ink)}
+#prBg .tabs{margin-top:4px}

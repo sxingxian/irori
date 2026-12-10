@@ -6,6 +6,7 @@ import { devicesFor, DOMAINS, domainsFor, plan } from './devices.js';
 import { isSafety, needsFor, sensorsFor } from './sensors.js';
 import { createAddDevice } from './adddevice.js';
 import { createPresence } from './presence.js';
+import { createDisplay, PHOTO_MAX } from './display.js';
 import { markRead, noticesFor, notify, onNotice, rules, saveRules, unreadFor } from './notify.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -149,8 +150,10 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
   ha.start();
   const adder = createAddDevice(ha);
   const presence = createPresence(db, ha);
-  const peopleFns = new Set(); // open screens, told when someone's whereabouts change
-  ha.onChange((id) => { if (id && presence.changed(id)) for (const fn of peopleFns) fn(); });
+  const display = createDisplay(db);
+  const liveFns = new Set(); // open screens, told by name when something they show changes (people, display)
+  const tell = (event) => { for (const fn of liveFns) fn(event); };
+  ha.onChange((id) => { if (id && presence.changed(id)) tell('people'); });
   // Smoke, gas or water: everyone hears, quiet hours or not. Only a change to "on" counts, not the
   // first reading after the hub connects; the Needs you card shows those.
   ha.onChange((id, was, now) => {
@@ -351,6 +354,19 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       const m = db.prepare('SELECT ha_person, ha_room_sensor, share_presence FROM members WHERE id = ?').get(who.profile.id);
       return send(res, 200, { linked: !!(m.ha_person || m.ha_room_sensor), share: !!m.share_presence });
     }
+    // Backgrounds: what this screen shows for whoever is using it; a member may pick their own.
+    if (route === 'GET /api/display') return send(res, 200, display.forProfile(who.profile));
+    if (route === 'PUT /api/display/mine') {
+      if (who.profile.kind !== 'member') return send(res, 403, { error: 'member_only' });
+      const problem = display.setOwn(who.profile.id, await readJson(req));
+      if (problem) return send(res, 422, { error: problem });
+      return send(res, 200, display.forProfile(who.profile));
+    }
+    if (route === 'GET /api/display/photo') {
+      const data = display.photo();
+      if (!data) return send(res, 404, { error: 'not_found' });
+      return send(res, 200, Buffer.from(data), { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=31536000, immutable' });
+    }
     // The kiosk, on Household, switches to the one person who just walked into its room. Never to Settings.
     if (route === 'POST /api/profile/nearby') {
       if (session.kind !== 'kiosk' || who.profile.kind !== 'household' || who.admin) return send(res, 200, { profile: null });
@@ -438,10 +454,10 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
         if (soon || (id && !DOMAINS.includes(id.slice(0, id.indexOf('.'))) && !id.startsWith('binary_sensor.'))) return;
         soon = setTimeout(() => { soon = null; res.write('event: devices\ndata: changed\n\n'); }, 1000);
       });
-      const people = () => res.write('event: people\ndata: changed\n\n');
-      peopleFns.add(people);
+      const live = (event) => res.write(`event: ${event}\ndata: changed\n\n`);
+      liveFns.add(live);
       streams.add(res);
-      req.on('close', () => { clearInterval(beat); clearTimeout(soon); stop(); stopDevices(); peopleFns.delete(people); streams.delete(res); });
+      req.on('close', () => { clearInterval(beat); clearTimeout(soon); stop(); stopDevices(); liveFns.delete(live); streams.delete(res); });
       return;
     }
 
@@ -630,6 +646,29 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       setSetting(db, 'home_name', name.value);
       audit(db, by, `Named the home ${name.value}`);
       return send(res, 200, { homeName: name.value });
+    }
+
+    // The household's background, and its photo. The photo comes as JSON (base64) so the CSRF checks hold.
+    if (route === 'PUT /api/display') {
+      const body = await readJson(req);
+      const problem = display.setHousehold(body);
+      if (problem) return send(res, 422, { error: problem });
+      audit(db, by, `Changed the household background to ${body.bg === 'gradient' ? `the ${body.grad} gradient` : body.bg}`);
+      tell('display');
+      return send(res, 200, display.forProfile(who.profile));
+    }
+    if (route === 'PUT /api/display/photo') {
+      const problem = display.savePhoto((await readJson(req, Math.ceil(PHOTO_MAX / 3) * 4 + 1024)).data);
+      if (problem) return send(res, 422, { error: problem });
+      audit(db, by, 'Changed the household background to a photo');
+      tell('display');
+      return send(res, 200, display.forProfile(who.profile));
+    }
+    if (route === 'DELETE /api/display/photo') {
+      display.removePhoto();
+      audit(db, by, 'Removed the background photo');
+      tell('display');
+      return send(res, 200, display.forProfile(who.profile));
     }
 
     if (route === 'GET /api/vault') return send(res, 200, { locked: vault.locked });
