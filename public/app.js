@@ -8,6 +8,7 @@ import { startPush } from './push.js';
 import { startAddDevice } from './adddevice.js';
 import { startPresence, presenceFor } from './presence.js';
 import { startDisplay, displayFor } from './display.js';
+import { startLayout, layoutFor, showLayout } from './layout.js';
 import { startDevices, devicesFor, showDevices, openHealth, loadNeeds } from './devices.js';
 import { $, api, pad, toast, wrongPin, MESSAGES, askNewPin, PASSKEY, getPasskey, passkeysWork, setPasskeysHere, showHomeName } from './ui.js';
 
@@ -56,8 +57,8 @@ async function setupPin(memberId) {
 }
 
 // Children and guests never see Settings, and guests no calendar, lists or notes; the hub refuses them anyway.
-const HIDE = { child: ['settings'], guest: ['settings', 'devices', 'calendar', 'todo', 'notes'] };
-const VIEWS = ['now', 'devices', 'calendar', 'todo', 'notes', 'settings'];
+const HIDE = { child: ['settings'], guest: ['settings', 'map', 'devices', 'calendar', 'todo', 'notes'] };
+const VIEWS = ['now', 'map', 'devices', 'calendar', 'todo', 'notes', 'settings'];
 let role = 'household';
 function route() {
   let view = VIEWS.find((v) => location.hash === `#${v}`) ?? 'now';
@@ -69,6 +70,7 @@ function route() {
     if (a.dataset.view === view) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
   for (const v of document.querySelectorAll('.view')) v.classList.toggle('on', v.id === `v-${view}`);
+  if (view === 'map' && view !== shownView) showLayout();
   if (view === 'devices' && view !== shownView) showDevices();
   if (view === 'now' && shownView && view !== shownView) loadNeeds();
   if (view === 'calendar' && view !== shownView) showCalendar();
@@ -115,6 +117,7 @@ const live = startNotices();
 startDevices(live);
 startPresence(live, reloadMe);
 startDisplay(live);
+startLayout(live);
 startAddDevice();
 startPush();
 // Whenever the person using the screen changes, the greeting and the menu follow.
@@ -129,6 +132,7 @@ startPeople(me, (profile, members) => {
   devicesFor(profile);
   presenceFor(profile);
   displayFor();
+  layoutFor(profile);
   tick();
 });
 startWeather({ api, toast });

@@ -28,6 +28,12 @@ export function cleanJpeg(buf) {
   return null;
 }
 
+// A photo sent as base64 JSON, checked and cleaned. Null when it isn't one we keep.
+export function decodeJpeg(base64) {
+  if (typeof base64 !== 'string' || base64.length > Math.ceil(PHOTO_MAX / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) return null;
+  return cleanJpeg(Buffer.from(base64, 'base64'));
+}
+
 export function createDisplay(db) {
   const household = () => {
     const at = photoAt();
@@ -63,8 +69,7 @@ export function createDisplay(db) {
   }
 
   function savePhoto(base64, now = Date.now()) {
-    if (typeof base64 !== 'string' || base64.length > Math.ceil(PHOTO_MAX / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) return 'bad_photo';
-    const clean = cleanJpeg(Buffer.from(base64, 'base64'));
+    const clean = decodeJpeg(base64);
     if (!clean) return 'bad_photo';
     db.prepare('INSERT INTO photo (id, data, at) VALUES (1, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data, at = excluded.at').run(clean, now);
     setSetting(db, 'display_bg', 'photo');

@@ -1,4 +1,4 @@
-import { $, api, toast, MESSAGES } from './ui.js';
+import { $, api, toast, MESSAGES, photoData } from './ui.js';
 
 /* Backgrounds: the household default (Settings, Display) and each member's own (their menu).
    The hub says what this screen shows for whoever is using it; this file only paints it. */
@@ -6,7 +6,6 @@ import { $, api, toast, MESSAGES } from './ui.js';
 const GRADS = [['ember', 'Ember'], ['dusk', 'Dusk'], ['sea', 'Sea'], ['forest', 'Forest'], ['mono', 'Mono']];
 const HOUSE_BGS = [['plain', 'Plain', 'Graphite only. Lightest on power.'], ['gradient', 'Moving gradient', 'Soft colour drifting slowly. Pauses in Lite mode.'], ['photo', 'Your photo', 'A picture of your own, dimmed so text stays readable.']];
 const OWN_BGS = [['home', 'Household'], ['plain', 'Plain'], ['gradient', 'Gradient']];
-const PHOTO_MAX = 2 * 1024 * 1024, LONGEST = 2560;
 const root = document.documentElement;
 let d = null;
 
@@ -53,21 +52,6 @@ async function load() {
 export const displayFor = load;
 export const showDisplaySettings = drawHousehold;
 
-// A photo becomes a plain JPEG no bigger than 2560 px on its longest side, drawn fresh on a canvas.
-async function shrink(file) {
-  const img = await createImageBitmap(file);
-  const k = Math.min(1, LONGEST / Math.max(img.width, img.height));
-  const c = Object.assign(document.createElement('canvas'), { width: Math.round(img.width * k), height: Math.round(img.height * k) });
-  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-  img.close();
-  for (const q of [0.85, 0.72, 0.6, 0.45]) {
-    const blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', q));
-    if (blob && blob.size <= PHOTO_MAX) return blob;
-  }
-  return null;
-}
-const base64 = (blob) => new Promise((ok, no) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(',')[1]); fr.onerror = no; fr.readAsDataURL(blob); });
-
 async function household(body) {
   const r = await api('PUT', '/api/display', body);
   if (r.status !== 200) return failed(r);
@@ -98,10 +82,9 @@ export function startDisplay(live) {
     const f = file.files[0];
     file.value = '';
     if (!f) return;
-    let blob;
-    try { blob = await shrink(f); } catch { return toast('That file isn’t a picture this screen can open.'); }
-    if (!blob) return toast('That photo is too large to use.');
-    const r = await api('PUT', '/api/display/photo', { data: await base64(blob) });
+    const data = await photoData(f);
+    if (!data) return;
+    const r = await api('PUT', '/api/display/photo', { data });
     if (r.status !== 200) return failed(r);
     d = r; paint(); drawHousehold(); toast('Background changed.');
   });
