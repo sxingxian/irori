@@ -34,6 +34,7 @@ export function createScene(canvas, labelBox = null, { grid = true, wallOpacity 
     M = {
       floor: new T.MeshStandardMaterial({ color: C.floor, roughness: 0.95 }),
       floorSel: new T.MeshStandardMaterial({ color: C.floor.clone().lerp(C.lamp, 0.35), roughness: 0.95 }),
+      floorLit: new T.MeshStandardMaterial({ color: C.floor.clone().lerp(C.lamp, 0.3), emissive: C.lamp, emissiveIntensity: dark ? 0.16 : 0.06, roughness: 0.95 }), // a light is on in there
       wall: new T.MeshStandardMaterial({ color: C.ink, roughness: 0.7, transparent: true, opacity: wallOpacity, depthWrite: false }),
       wallSel: new T.MeshStandardMaterial({ color: C.lamp, roughness: 0.6 }),
       door: new T.MeshStandardMaterial({ color: C.lamp, roughness: 0.5 }),
@@ -83,7 +84,7 @@ export function createScene(canvas, labelBox = null, { grid = true, wallOpacity 
   }
 
   // Everything the editor shows, rebuilt whole: plans are small, and this keeps state in one place (the layout).
-  function draw(L, { sel = null, image = null, imgSize = null, chain = null, hover = null, rect = null, cal = [], tool = '' } = {}) {
+  function draw(L, { sel = null, image = null, imgSize = null, chain = null, hover = null, rect = null, cal = [], tool = '', lit = null } = {}) {
     clearLayer();
     if (image && L.plan && imgSize) {
       if (textureFor !== image) { texture?.dispose(); texture = new T.TextureLoader().load(`/api/layout/image?v=${Number(image)}`, () => render()); texture.colorSpace = T.SRGBColorSpace; textureFor = image; }
@@ -94,7 +95,7 @@ export function createScene(canvas, labelBox = null, { grid = true, wallOpacity 
       pic.position.set(L.plan.x + w / 2, 0.005, L.plan.z + d / 2);
       layer.add(pic);
     }
-    for (const r of L.rooms) box(r.x2 - r.x1 - 0.02, 0.04, r.z2 - r.z1 - 0.02, (r.x1 + r.x2) / 2, 0.02, (r.z1 + r.z2) / 2, sel === r.id ? M.floorSel : M.floor);
+    for (const r of L.rooms) box(r.x2 - r.x1 - 0.02, 0.04, r.z2 - r.z1 - 0.02, (r.x1 + r.x2) / 2, 0.02, (r.z1 + r.z2) / 2, sel === r.id ? M.floorSel : lit?.has(r.area) ? M.floorLit : M.floor);
     for (const w of L.walls) {
       const l = Math.hypot(w.x2 - w.x1, w.z2 - w.z1), ux = (w.x2 - w.x1) / l, uz = (w.z2 - w.z1) / l, ry = -Math.atan2(uz, ux);
       const seg = (a, b, mat, h = WALL_H) => { if (b - a > 0.01) box(b - a + (mat === M.door ? 0 : WALL_T), h, mat === M.door ? 0.04 : WALL_T, w.x1 + ux * (a + b) / 2, h / 2, w.z1 + uz * (a + b) / 2, mat, ry); };
