@@ -12,6 +12,7 @@ import { createUpkeep } from './upkeep.js';
 import { qrSvg } from './qr.js';
 import { createReceipts, RECEIPT_MAX } from './receipts.js';
 import { createCameras, mayAsk, canView } from './cameras.js';
+import { createAi } from './ai.js';
 import { homeClock } from './oauthdevice.js';
 import { markRead, noticesFor, notify, onNotice, rules, saveRules, unreadFor } from './notify.js';
 import { createServer } from 'node:http';
@@ -147,7 +148,7 @@ async function signedInPage(res, provider, q) {
 
 const MAX_STREAMS = 50; // open notice streams across all screens
 
-export function createHub({ db, weather, vault, links = createLinks(db, vault), listLinks = createListLinks(db, vault), noteLinks = createNoteLinks(db, vault), email, telegram, push, ha, publicDir, allowedHosts = [], receiptsDir = null }) {
+export function createHub({ db, weather, vault, ai, links = createLinks(db, vault), listLinks = createListLinks(db, vault), noteLinks = createNoteLinks(db, vault), email, telegram, push, ha, publicDir, allowedHosts = [], receiptsDir = null }) {
   publicDir = resolve(publicDir);
   const passkeys = createPasskeys(db);
   const homeName = () => getSetting(db, 'home_name') ?? 'irori';
@@ -157,6 +158,7 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
   ha ??= createHomeAssistant(db, vault);
   ha.start();
   const adder = createAddDevice(ha);
+  ai ??= createAi(db, vault);
   const presence = createPresence(db, ha);
   const display = createDisplay(db);
   const layout = createLayout(db);
@@ -925,6 +927,20 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       if (problem) return send(res, 422, { error: problem });
       audit(db, by, area ? 'Set which room the kiosk is in' : 'Stopped the kiosk switching by itself');
       return send(res, 200, presence.choices());
+    }
+
+    // AI providers: the ordered list, keys (write-only), what the AI may see and use, the monthly limit.
+    if (route === 'GET /api/ai') return send(res, 200, { ai: ai.status() });
+    if (route === 'PUT /api/ai') {
+      const r = ai.save(await readJson(req));
+      if (r.error) return send(res, r.error === 'vault_locked' ? 503 : 422, { error: r.error });
+      audit(db, by, 'Changed the AI settings');
+      return send(res, 200, { ai: ai.status() });
+    }
+    const aiTest = path.match(/^\/api\/ai\/([0-9a-f]{12})\/test$/);
+    if (aiTest && req.method === 'POST') {
+      const r = await ai.test(aiTest[1]);
+      return send(res, r.error ? (r.error === 'not_found' ? 404 : 422) : 200, { ...r, ai: ai.status() });
     }
 
     // Home Assistant: the address and token. The token is write-only.
