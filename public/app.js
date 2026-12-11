@@ -10,6 +10,7 @@ import { startPresence, presenceFor } from './presence.js';
 import { startDisplay, displayFor } from './display.js';
 import { startLayout, layoutFor, showLayout } from './layout.js';
 import { startHouse } from './house.js';
+import { startUpkeep, upkeepFor, showUpkeep } from './upkeep.js';
 import { startDevices, devicesFor, showDevices, openHealth, loadNeeds } from './devices.js';
 import { $, api, pad, toast, wrongPin, MESSAGES, askNewPin, PASSKEY, getPasskey, passkeysWork, setPasskeysHere, showHomeName } from './ui.js';
 
@@ -58,8 +59,8 @@ async function setupPin(memberId) {
 }
 
 // Children and guests never see Settings, and guests no calendar, lists or notes; the hub refuses them anyway.
-const HIDE = { child: ['settings'], guest: ['settings', 'map', 'devices', 'calendar', 'todo', 'notes'] };
-const VIEWS = ['now', 'map', 'devices', 'calendar', 'todo', 'notes', 'settings'];
+const HIDE = { child: ['settings'], guest: ['settings', 'map', 'devices', 'calendar', 'todo', 'notes', 'upkeep'] };
+const VIEWS = ['now', 'map', 'devices', 'calendar', 'todo', 'notes', 'upkeep', 'settings'];
 let role = 'household';
 function route() {
   let view = VIEWS.find((v) => location.hash === `#${v}`) ?? 'now';
@@ -77,6 +78,7 @@ function route() {
   if (view === 'calendar' && view !== shownView) showCalendar();
   if (view === 'todo' && view !== shownView) showTodos();
   if (view === 'notes' && view !== shownView) showNotes();
+  if (view === 'upkeep' && view !== shownView) showUpkeep();
   shownView = view;
 }
 let shownView = null;
@@ -120,6 +122,7 @@ startPresence(live, reloadMe);
 startDisplay(live);
 startLayout(live);
 startHouse(live);
+startUpkeep(live);
 startAddDevice();
 startPush();
 // Whenever the person using the screen changes, the greeting and the menu follow.
@@ -135,6 +138,7 @@ startPeople(me, (profile, members) => {
   presenceFor(profile);
   displayFor();
   layoutFor(profile);
+  upkeepFor(profile);
   tick();
 });
 startWeather({ api, toast });

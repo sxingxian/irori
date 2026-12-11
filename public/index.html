@@ -25,6 +25,7 @@
    <a href="#calendar" data-view="calendar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Calendar</a>
    <a href="#todo" data-view="todo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6l2 2 3-3M4 13l2 2 3-3M12 7h8M12 14h8M12 20h8"/></svg>To-do</a>
    <a href="#notes" data-view="notes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20c3-1 4-5 7-5s2 4 5 4 4-3 4-3"/><path d="M14 4l5 5-8 8H6v-5z"/></svg>Notes</a>
+   <a href="#upkeep" data-view="upkeep"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0 5 5L21 13l-8 8-2-2 1.3-1.3a4 4 0 0 1-5-5L6 11 3 8l5-5 3 3z"/></svg>Upkeep</a>
    <a href="#settings" data-view="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></svg>Settings</a>
   </nav>
   <button class="hchip" id="hchip" type="button" hidden><i class="dot" aria-hidden="true"></i><span id="hchipT"></span></button>
@@ -173,6 +174,11 @@
      <p class="meta">Hiding a calendar changes this screen only. Your own calendar is private until you share it.</p>
     </section>
    </div>
+  </section>
+
+  <section class="view" id="v-upkeep" aria-labelledby="upT">
+   <div class="vh"><div><h1 id="upT">Upkeep</h1><p id="upSub"></p></div><div class="acts tight"><button class="pill solid" id="upAdd" type="button" hidden>Add item</button></div></div>
+   <div class="gl pad"><div id="upList"></div><nav class="pager" id="upPager" aria-label="Upkeep pages"></nav></div>
   </section>
 
   <section class="view" id="v-settings" aria-labelledby="setT">
@@ -482,6 +488,25 @@
    <button class="pill solid" type="submit">Save</button>
    <button class="pill" type="button" id="tdCancel">Cancel</button>
    <button class="pill ib" type="button" id="tdRemove" aria-label="Remove this to-do" title="Remove"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg></button>
+  </div>
+ </form>
+</div>
+
+<div class="ov" id="upSheet" role="dialog" aria-modal="true" aria-labelledby="upSheetT" hidden>
+ <form class="sheet gl wide" id="upForm" tabindex="-1">
+  <h2 id="upSheetT">Add item</h2>
+  <p class="meta" id="upNote"></p>
+  <div class="evform">
+   <div class="full" data-up="all"><label class="lbl" for="upName">What</label><input class="f" id="upName" maxlength="60" autocomplete="off" placeholder="Fridge water filter" required></div>
+   <div data-up="all"><label class="lbl" for="upKind">Type</label><select class="f" id="upKind"><option value="filter">Filter</option><option value="service">Service</option><option value="battery">Battery</option><option value="warranty">Warranty</option></select></div>
+   <div><label class="lbl" for="upDue" id="upDueL">Due</label><input class="f num" id="upDue" type="date" min="2000-01-01" max="2100-12-31" required></div>
+   <div data-up="all"><label class="lbl" for="upEvery">Repeats</label><select class="f" id="upEvery"><option value="">Doesn’t repeat</option><option value="1">Every month</option><option value="3">Every 3 months</option><option value="6">Every 6 months</option><option value="12">Every year</option><option value="24">Every 2 years</option></select></div>
+   <div data-up="all"><label class="lbl" for="upRoom">Room it’s in</label><select class="f" id="upRoom"></select></div>
+  </div>
+  <div class="acts">
+   <button class="pill solid" type="submit" id="upSave">Add</button>
+   <button class="pill" type="button" id="upCancel">Cancel</button>
+   <button class="pill ib" type="button" id="upRemove" aria-label="Remove this item" title="Remove"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg></button>
   </div>
  </form>
 </div>

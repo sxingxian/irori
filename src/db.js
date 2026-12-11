@@ -219,6 +219,19 @@ const MIGRATIONS = [
      at INTEGER NOT NULL
    ) STRICT;
    CREATE INDEX moves_at ON moves(at);`,
+  // Upkeep items: due is the home's day; every is months between (none for most warranties); room is a
+  // drawn room's id; reminded is the last reminder sent for this due day (30, 7 or 0 days ahead).
+  `CREATE TABLE upkeep (
+     id INTEGER PRIMARY KEY,
+     name TEXT NOT NULL,
+     kind TEXT NOT NULL CHECK (kind IN ('warranty', 'filter', 'service', 'battery')),
+     due TEXT NOT NULL,
+     every INTEGER CHECK (every BETWEEN 1 AND 120),
+     room TEXT,
+     reminded INTEGER,
+     created_at INTEGER NOT NULL
+   ) STRICT;
+   CREATE INDEX upkeep_due ON upkeep(due);`,
 ];
 
 export function openDb(file) {

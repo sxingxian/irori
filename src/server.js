@@ -8,6 +8,8 @@ import { createAddDevice } from './adddevice.js';
 import { createPresence } from './presence.js';
 import { createDisplay, decodeJpeg, PHOTO_MAX } from './display.js';
 import { createLayout } from './layout.js';
+import { createUpkeep } from './upkeep.js';
+import { homeClock } from './oauthdevice.js';
 import { markRead, noticesFor, notify, onNotice, rules, saveRules, unreadFor } from './notify.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -157,6 +159,9 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
   const layout = createLayout(db);
   const liveFns = new Set(); // open screens, told by name when something they show changes (people, display)
   const tell = (event) => { for (const fn of liveFns) fn(event); };
+  const upkeep = createUpkeep(db, { rooms: () => layout.read().layout.rooms, today: () => homeClock(Date.now(), HOME_TZ).day, tell: () => tell('upkeep') });
+  // Upkeep reminders: checked every hour, and a little after the hub starts.
+  const reminders = [setTimeout(() => upkeep.remind(), 5000).unref(), setInterval(() => upkeep.remind(), 3600_000).unref()];
   ha.onChange((id) => { if (id && presence.changed(id)) tell('people'); });
   // Smoke, gas or water: everyone hears, quiet hours or not. Only a change to "on" counts, not the
   // first reading after the hub connects; the Needs you card shows those.
@@ -395,10 +400,26 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       setProfile(db, session, { memberId: m.id });
       return send(res, 200, { profile: whoIs(db, getSession(db, token)).profile });
     }
+    // Needs you: what Home Assistant reports first, then upkeep due within a week or late.
     if (route === 'GET /api/needs') {
       const role = who.profile.role;
       if (!['admin', 'adult', 'household'].includes(role)) return send(res, 403, { error: 'not_allowed' });
-      return send(res, 200, { needs: needsFor(ha, domainsFor(role).includes('lock')) });
+      const haOn = ha.health() !== 'off';
+      return send(res, 200, { needs: [...(haOn ? needsFor(ha, domainsFor(role).includes('lock')) : []), ...upkeep.needs(who.profile)], watching: haOn || upkeep.count() > 0 });
+    }
+
+    // Upkeep: everyone but guests sees it; admins and adults change it (src/upkeep.js). Changes are logged.
+    const upMatch = path.match(/^\/api\/upkeep(?:\/(\d{1,12})(\/done)?)?$/);
+    if (upMatch) {
+      const UP_STATUS = { not_allowed: 403, not_found: 404, too_many: 409, needs_day: 422 };
+      const upReply = (r, ok = 200) => (r.error ? send(res, UP_STATUS[r.error] ?? 422, { error: r.error }) : send(res, ok, r));
+      const id = upMatch[1] ? Number(upMatch[1]) : null, actor = who.profile.name;
+      if (!id && req.method === 'GET') return upReply(upkeep.list(who.profile, Number(query.get('page'))));
+      if (!id && req.method === 'POST') { const r = upkeep.add(who.profile, await readJson(req)); if (!r.error) audit(db, actor, `Added “${r.name}” to Upkeep`); return upReply(r, 201); }
+      if (id && !upMatch[2] && req.method === 'PATCH') { const r = upkeep.update(who.profile, id, await readJson(req)); if (!r.error) audit(db, actor, `Changed “${r.name}” in Upkeep`); return upReply(r); }
+      if (id && !upMatch[2] && req.method === 'DELETE') { const r = upkeep.remove(who.profile, id); if (!r.error) audit(db, actor, `Removed “${r.name}” from Upkeep`); return upReply(r); }
+      if (id && upMatch[2] && req.method === 'PUT') { const r = upkeep.done(who.profile, id, await readJson(req)); if (!r.error) audit(db, actor, `Marked “${r.name}” done; next due ${r.due}`); return upReply(r); }
+      return send(res, 405, { error: 'method_not_allowed' });
     }
 
     // Devices: each role sees and controls only its own kinds of device (src/devices.js).
@@ -977,6 +998,6 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       if (!res.headersSent) send(res, err.status ?? 500, { error: err.status ? err.message.replace(' ', '_') : 'server_error' });
     }
   });
-  server.on('close', () => ha.stop());
+  server.on('close', () => { ha.stop(); reminders.forEach(clearInterval); });
   return server;
 }

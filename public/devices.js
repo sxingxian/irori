@@ -151,17 +151,23 @@ async function act(d, what, value) {
 export async function loadNeeds() {
   const card = $('#needsCard');
   if (!['admin', 'adult', 'household'].includes(role)) { card.hidden = true; return; }
-  const [r, h] = await Promise.all([api('GET', '/api/needs'), api('GET', '/api/health')]);
-  if (r.status !== 200 || h.ha === 'off') { card.hidden = true; return; }
+  const r = await api('GET', '/api/needs');
+  if (r.status !== 200 || !r.watching) { card.hidden = true; return; }
   needs = r.needs;
   card.hidden = false;
   const pages = Math.max(1, Math.ceil(needs.length / 3));
   needsPg = Math.min(needsPg, pages - 1);
   $('#needsN').textContent = needs.length ? `${needs.length} thing${needs.length === 1 ? '' : 's'}` : 'All clear';
-  $('#needsList').innerHTML = needs.slice(needsPg * 3, needsPg * 3 + 3).map((n) => `<div class="ev${n.what === 'safety' ? ' bad' : ''}"><span class="t">${esc(when(n.since))}</span><div>${esc(n.title)}${n.room ? `<small>${esc(n.room)}</small>` : ''}${n.act
-    ? `<div class="acts"><button class="pill" type="button" data-need="${esc(n.id)}" data-act="${n.act}">${n.act === 'lock' ? 'Lock' : 'Close'}</button></div>` : ''}</div></div>`).join('');
+  $('#needsList').innerHTML = needs.slice(needsPg * 3, needsPg * 3 + 3).map((n) => (n.what === 'upkeep' ? upkeepNeed(n) : `<div class="ev${n.what === 'safety' ? ' bad' : ''}"><span class="t">${esc(when(n.since))}</span><div>${esc(n.title)}${n.room ? `<small>${esc(n.room)}</small>` : ''}${n.act
+    ? `<div class="acts"><button class="pill" type="button" data-need="${esc(n.id)}" data-act="${n.act}">${n.act === 'lock' ? 'Lock' : 'Close'}</button></div>` : ''}</div></div>`)).join('');
   $('#needsPager').hidden = needs.length <= 3;
   drawPager($('#needsPager'), { page: needsPg, size: 3, total: needs.length }, 'items');
+}
+// Upkeep due within a week, or late. Done shows only where the person may use it, on items that repeat.
+function upkeepNeed(n) {
+  const due = n.left < 0 ? `${-n.left} day${n.left === -1 ? '' : 's'} late` : n.left === 0 ? 'Due today' : `Due in ${n.left} day${n.left === 1 ? '' : 's'}`;
+  return `<div class="ev${n.left < 0 ? ' bad' : ''}"><span class="t">Upkeep</span><div><a href="#upkeep">${esc(n.title)}</a><small>${[due, n.room && esc(n.room)].filter(Boolean).join(' · ')}</small>${n.act
+    ? `<div class="acts"><button class="pill" type="button" data-updone="${esc(n.id.slice(7))}">Mark as done</button></div>` : ''}</div></div>`;
 }
 
 export function devicesFor(profile) {
@@ -178,12 +184,20 @@ export function openHealth() {
 export function showDevices() { shown = true; load(); }
 
 export function startDevices(live) {
+  live.addEventListener('upkeep', () => { if (!document.hidden && $('#v-now').classList.contains('on')) loadNeeds(); });
   live.addEventListener('devices', () => { if (document.hidden) return; if (shown) load(); if (!$('#v-now').classList.contains('on')) return; loadNeeds(); });
   $('#dtabs').addEventListener('click', (e) => { const t = e.target.closest('[data-dt]')?.dataset.dt; if (t && t !== tab) { tab = t; sensPg = 0; load(); } });
   $('#sensList').addEventListener('click', (e) => { const d = Number(e.target.closest('[data-pg]:not(:disabled)')?.dataset.pg); if (d) { sensPg += d; drawSensors(); } });
   $('#healthList').addEventListener('click', (e) => { if (e.target.closest('#moreFine')) { moreFine = !moreFine; drawHealth(); } });
   $('#needsPager').addEventListener('click', (e) => { const d = Number(e.target.closest('[data-pg]:not(:disabled)')?.dataset.pg); if (d) { needsPg += d; loadNeeds(); } });
   $('#needsList').addEventListener('click', async (e) => {
+    const u = e.target.closest('[data-updone]');
+    if (u) {
+      u.disabled = true;
+      const r = await api('PUT', `/api/upkeep/${Number(u.dataset.updone)}/done`, {});
+      if (r.status !== 200) { u.disabled = false; return toast(MSG[r.error] ?? 'That didn’t work. Try again.'); }
+      return toast(`${r.name}: done. Next due ${new Date(`${r.due}T00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}.`);
+    }
     const b = e.target.closest('[data-need]');
     if (!b) return;
     b.disabled = true;

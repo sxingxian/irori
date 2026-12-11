@@ -53,6 +53,7 @@ export const KINDS = {
   sync: { name: 'A linked account needs signing in again', to: 'its owner, or admins for the household’s', email: true, telegram: false },
   ha: { name: 'Home Assistant not connected', to: 'admins', email: true, telegram: true },
   safety: { name: 'Smoke, gas or water found', to: 'everyone', email: true, telegram: true, critical: true },
+  upkeep: { name: 'Upkeep due in 30 days, 7 days and today', to: 'admins and adults', email: true, telegram: false },
 };
 const CHANNELS = ['email', 'telegram'];
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
