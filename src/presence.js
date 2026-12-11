@@ -123,5 +123,8 @@ export function createPresence(db, ha, now = () => Date.now()) {
     arrived.delete(memberId);
   };
 
-  return { people, moves, changed, nearby, choices, link, setKioskArea, share };
+  // Camera privacy: whether anyone linked is home. Null when no one is linked, so nobody can tell.
+  function anyoneHome() { const w = where(); return w.length ? w.some((x) => x.home) : null; }
+
+  return { people, moves, changed, nearby, choices, link, setKioskArea, share, anyoneHome };
 }

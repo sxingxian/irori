@@ -11,6 +11,7 @@ import { createLayout } from './layout.js';
 import { createUpkeep } from './upkeep.js';
 import { qrSvg } from './qr.js';
 import { createReceipts, RECEIPT_MAX } from './receipts.js';
+import { createCameras, mayAsk, canView } from './cameras.js';
 import { homeClock } from './oauthdevice.js';
 import { markRead, noticesFor, notify, onNotice, rules, saveRules, unreadFor } from './notify.js';
 import { createServer } from 'node:http';
@@ -167,6 +168,10 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
   // Upkeep reminders: checked every hour, and a little after the hub starts.
   const reminders = [setTimeout(() => upkeep.remind(), 5000).unref(), setInterval(() => upkeep.remind(), 3600_000).unref()];
   ha.onChange((id) => { if (id && presence.changed(id)) tell('people'); });
+  // Cameras: views end when the viewer's unlock lapses or a privacy camera should pause (someone came home).
+  const cameras = createCameras(db, ha, presence, { onChange: () => tell('cameras') });
+  ha.onChange((id) => { if (id.startsWith('person.') || id.startsWith('sensor.') || id.startsWith('camera.')) cameras.sweep(); });
+  reminders.push(setInterval(() => cameras.sweep(), 10_000).unref());
   // Smoke, gas or water: everyone hears, quiet hours or not. Only a change to "on" counts, not the
   // first reading after the hub connects; the Needs you card shows those.
   ha.onChange((id, was, now) => {
@@ -284,7 +289,7 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       const rp = relyingParty(req);
       if (!rp) return send(res, 422, { error: 'passkeys_unavailable' });
       const { credential, purpose } = await readJson(req);
-      if (!['profile', 'admin', 'self'].includes(purpose)) return send(res, 422, { error: 'bad_purpose' });
+      if (!['profile', 'admin', 'self', 'cameras'].includes(purpose)) return send(res, 422, { error: 'bad_purpose' });
       const { member, error } = passkeys.finishLogin(rp, credential);
       if (error) return send(res, 401, { error });
       if (purpose === 'admin') {
@@ -292,6 +297,11 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
         unlockAdmin(db, session, member);
         audit(db, member.name, 'Opened admin settings with a passkey');
         return send(res, 200, { admin: true });
+      }
+      if (purpose === 'cameras') {
+        if (!mayAsk(who.profile) || !canView(member.role) || (who.profile.kind === 'member' && who.profile.id !== member.id)) return send(res, 403, { error: 'not_allowed' });
+        cameras.unlock(session.token_hash, who.profile, member);
+        return send(res, 200, { cameras: true });
       }
       if (purpose === 'self') {
         if (who.profile.kind !== 'member' || who.profile.id !== member.id) return send(res, 403, { error: 'not_yours' });
@@ -483,6 +493,49 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       if (problem) return send(res, HA_STATUS[problem] ?? 502, { error: problem });
       if (logged) audit(db, who.profile.name, `${said} ${t.name}`);
       return send(res, 200, {});
+    }
+
+    // Cameras: admins and adults, with their own PIN or passkey each time the screen opens them;
+    // a Household screen takes any admin's or adult's. Every live view is logged as the person who unlocked.
+    if (path.startsWith('/api/cameras')) {
+      if (!mayAsk(who.profile)) return send(res, 403, { error: 'not_allowed' });
+      const hash = session.token_hash, camErr = (r, ok = 200) => send(res, r.error ? ({ locked: 403, not_found: 404, camera_private: 423, too_many_views: 429, ha_down: 503, camera_timeout: 504, camera_failed: 502 }[r.error] ?? 422) : ok, r);
+      if (route === 'GET /api/cameras') return send(res, 200, { ha: ha.health(), ...(await cameras.list(hash, who.profile)) });
+      if (route === 'POST /api/cameras/unlock') {
+        const me = who.profile.kind === 'member' ? getMember(db, who.profile.id) : null;
+        const result = await checkPin(db, (await readJson(req)).pin, me ? [me] : membersWithPin(db));
+        if (!result.ok) return failed(result);
+        cameras.unlock(hash, who.profile, result.member);
+        return send(res, 200, { cameras: true });
+      }
+      if (route === 'DELETE /api/cameras/unlock') { cameras.lock(hash); return send(res, 204, ''); }
+      const v = path.match(/^\/api\/cameras\/views\/([0-9a-f]{32})(\/poll|\/candidate)?$/);
+      if (v) {
+        if (v[2] === '/poll' && req.method === 'POST') return send(res, 200, cameras.poll(hash, who.profile, v[1]));
+        if (v[2] === '/candidate' && req.method === 'POST') return camErr(await cameras.candidate(hash, who.profile, v[1], (await readJson(req)).candidate));
+        if (!v[2] && req.method === 'DELETE') return send(res, 200, cameras.stop(hash, v[1]));
+        return send(res, 404, { error: 'not_found' });
+      }
+      const c = path.match(/^\/api\/cameras\/(camera\.[a-z0-9_]{1,200})\/(config|still|live|private)$/);
+      if (!c) return send(res, 404, { error: 'not_found' });
+      const [, id, what] = c;
+      if (what === 'config' && req.method === 'GET') return camErr(await cameras.config(hash, who.profile, id));
+      if (what === 'still' && req.method === 'GET') {
+        const r = await cameras.still(hash, who.profile, id);
+        return r.error ? camErr(r) : send(res, 200, r.jpeg, { 'content-type': 'image/jpeg', 'cache-control': 'private, no-store' });
+      }
+      if (what === 'live' && req.method === 'POST') {
+        const r = await cameras.start(hash, who.profile, id, (await readJson(req, 24 * 1024)).offer);
+        if (!r.error) audit(db, r.by, `Viewed the ${r.name} camera`);
+        return camErr(r);
+      }
+      if (what === 'private' && req.method === 'PUT') {
+        const on = (await readJson(req)).on === true;
+        const r = cameras.setPrivate(hash, who.profile, id, on);
+        if (!r.error) audit(db, r.by, `Turned ${on ? 'on' : 'off'} privacy for the ${r.name} camera`);
+        return camErr(r);
+      }
+      return send(res, 404, { error: 'not_found' });
     }
 
     // Notices for whoever is using this screen. The live stream only says "something changed";

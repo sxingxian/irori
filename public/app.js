@@ -11,6 +11,7 @@ import { startDisplay, displayFor } from './display.js';
 import { startLayout, layoutFor, showLayout } from './layout.js';
 import { startHouse } from './house.js';
 import { startUpkeep, upkeepFor, showUpkeep } from './upkeep.js';
+import { startCameras, camerasFor, showCameras, hideCameras } from './cameras.js';
 import { startDevices, devicesFor, showDevices, openHealth, loadNeeds } from './devices.js';
 import { $, api, pad, toast, wrongPin, MESSAGES, askNewPin, PASSKEY, getPasskey, passkeysWork, setPasskeysHere, showHomeName } from './ui.js';
 
@@ -58,9 +59,9 @@ async function setupPin(memberId) {
   }
 }
 
-// Children and guests never see Settings, and guests no calendar, lists or notes; the hub refuses them anyway.
-const HIDE = { child: ['settings'], guest: ['settings', 'map', 'devices', 'calendar', 'todo', 'notes', 'upkeep'] };
-const VIEWS = ['now', 'map', 'devices', 'calendar', 'todo', 'notes', 'upkeep', 'settings'];
+// Children and guests never see Settings or cameras, and guests no calendar, lists or notes; the hub refuses them anyway.
+const HIDE = { child: ['settings', 'cameras'], guest: ['settings', 'map', 'devices', 'cameras', 'calendar', 'todo', 'notes', 'upkeep'] };
+const VIEWS = ['now', 'map', 'devices', 'cameras', 'calendar', 'todo', 'notes', 'upkeep', 'settings'];
 let role = 'household';
 function route() {
   let view = VIEWS.find((v) => location.hash === `#${v}`) ?? 'now';
@@ -79,6 +80,8 @@ function route() {
   if (view === 'todo' && view !== shownView) showTodos();
   if (view === 'notes' && view !== shownView) showNotes();
   if (view === 'upkeep' && view !== shownView) showUpkeep();
+  if (view === 'cameras' && view !== shownView) showCameras();
+  if (shownView === 'cameras' && view !== 'cameras') hideCameras();
   shownView = view;
 }
 let shownView = null;
@@ -123,6 +126,7 @@ startDisplay(live);
 startLayout(live);
 startHouse(live);
 startUpkeep(live);
+startCameras(live);
 startAddDevice();
 startPush();
 // Whenever the person using the screen changes, the greeting and the menu follow.
@@ -139,6 +143,7 @@ startPeople(me, (profile, members) => {
   displayFor();
   layoutFor(profile);
   upkeepFor(profile);
+  camerasFor(profile);
   tick();
 });
 startWeather({ api, toast });

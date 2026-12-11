@@ -30,6 +30,7 @@ export function createHomeAssistant(db, vault, { WebSocket = globalThis.WebSocke
   let ws = null, state = 'off', error = null, version = null, admin = false, nextId = 1, retry = 1000, downSince = null, told = false;
   let pingTimer = null, pongTimer = null, retryTimer = null;
   const waiting = new Map(); // id -> resolve
+  const subs = new Map(); // id -> told each event of a subscription (camera video sessions)
   let firstAuth = null; // resolves once the next connection is in or refused
 
   const set = (s, e = null) => {
@@ -113,6 +114,29 @@ export function createHomeAssistant(db, vault, { WebSocket = globalThis.WebSocke
     if (!r.ok) throw Object.assign(new Error('ha_refused'), { code: r.status === 404 ? 'ha_gone' : 'ha_refused', ha: out?.message });
     return out;
   }
+  // A subscription: Home Assistant answers once, then sends events under the same id until stopped.
+  // stop() is safe to call twice; a dropped link tells every open one { type: 'error', code: 'ha_down' }.
+  function subscribe(msg, onEvent) {
+    if (ws?.readyState !== 1) return { ready: Promise.reject(Object.assign(new Error('ha_down'), { code: 'ha_down' })), stop() {} };
+    const id = nextId;
+    subs.set(id, onEvent);
+    const stop = () => { if (subs.delete(id)) send({ type: 'unsubscribe_events', subscription: id }).catch(() => {}); };
+    const ready = send(msg).catch((err) => { subs.delete(id); throw err; });
+    return { ready, stop };
+  }
+  // A camera's still picture, through Home Assistant's camera proxy. JPEG only, at most 4 MB.
+  async function image(entityId) {
+    const url = config().url, token = vault.locked ? null : vault.get(TOKEN);
+    if (!url || !token || state !== 'connected') throw Object.assign(new Error('ha_down'), { code: 'ha_down' });
+    let r;
+    try {
+      r = await fetch(`${url}/api/camera_proxy/${encodeURIComponent(entityId)}`, { redirect: 'error', signal: AbortSignal.timeout(10_000), headers: { authorization: `Bearer ${token}` } });
+    } catch { throw Object.assign(new Error('ha_timeout'), { code: 'ha_timeout' }); }
+    if (!r.ok) throw Object.assign(new Error('ha_refused'), { code: 'ha_refused' });
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (buf.length > 4 * 1024 * 1024 || buf[0] !== 0xff || buf[1] !== 0xd8) throw Object.assign(new Error('ha_refused'), { code: 'ha_refused' });
+    return buf;
+  }
   const call = (domain, service, data = {}, entityIds = []) =>
     send({ type: 'call_service', domain, service, service_data: data, target: { entity_id: entityIds } });
 
@@ -126,6 +150,8 @@ export function createHomeAssistant(db, vault, { WebSocket = globalThis.WebSocke
     if (ws) { ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null; try { ws.close(); } catch {} }
     ws = null;
     for (const fn of waiting.values()) fn({ success: false });
+    for (const fn of subs.values()) { try { fn({ type: 'error', code: 'ha_down' }); } catch {} }
+    subs.clear();
   }
 
   function later() {
@@ -172,6 +198,7 @@ export function createHomeAssistant(db, vault, { WebSocket = globalThis.WebSocke
           }, PING_MS);
         } catch { set('unreachable', 'ha_failed'); later(); }
       } else if (m.type === 'event' && m.event?.event_type === 'state_changed') onState(m.event.data);
+      else if (m.type === 'event' && subs.has(m.id)) subs.get(m.id)(m.event ?? {});
       else if ((m.type === 'result' || m.type === 'pong') && waiting.has(m.id)) waiting.get(m.id)(m.type === 'pong' ? { success: true } : m);
     };
     ws.onclose = () => { if (state !== 'bad_token') { set('unreachable', error === 'ha_bad_token' ? null : 'ha_unreachable'); later(); } };
@@ -207,7 +234,7 @@ export function createHomeAssistant(db, vault, { WebSocket = globalThis.WebSocke
   return {
     start: () => { if (config().url) connect(); },
     stop: close,
-    status, health, save, remove, entities, call, send, rest,
+    status, health, save, remove, entities, call, send, rest, subscribe, image,
     areas: () => areas,
     onChange: (fn) => { changeFns.add(fn); return () => changeFns.delete(fn); },
   };
