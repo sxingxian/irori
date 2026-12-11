@@ -132,7 +132,7 @@ export function createScene(canvas, labelBox = null, { grid = true, wallOpacity 
   function placeLabels() {
     if (!labelBox) return;
     const w = canvas.clientWidth, h = canvas.clientHeight;
-    labelBox.replaceChildren(...[...lastLabels, ...(wayTo ? [{ x: wayTo.end.x, z: wayTo.end.z, text: wayTo.name, cls: 'tag' }] : []), ...trails.map((t) => ({ x: t.end.x, z: t.end.z, text: t.name, cls: 'tag', o: t.tagOpacity }))].map((l) => {
+    labelBox.replaceChildren(...[...lastLabels, ...(wayTo ? [{ x: wayTo.end.x, z: wayTo.end.z, text: wayTo.name, cls: 'tag' }] : pinAt?.name ? [{ x: pinAt.x, z: pinAt.z, text: pinAt.name, cls: 'tag' }] : []), ...trails.map((t) => ({ x: t.end.x, z: t.end.z, text: t.name, cls: 'tag', o: t.tagOpacity }))].map((l) => {
       const v = new T.Vector3(l.x, 0.1, l.z).project(camera), el = document.createElement('span');
       el.className = l.cls;
       el.textContent = l.text;
@@ -184,11 +184,19 @@ export function createScene(canvas, labelBox = null, { grid = true, wallOpacity 
   }
 
   // The way to somewhere: lamp-coloured footsteps that stay until another way is asked for, or none.
-  let wayTo = null;
-  function route(w) {
-    way.clear(); // the steps share one geometry and one material: nothing to free
+  // A pin: an upkeep item's spot, a lamp-coloured post with a head, named when there's no way to it.
+  let wayTo = null, pinAt = null;
+  const POST = new T.CylinderGeometry(0.025, 0.025, 0.6, 10), HEAD = new T.SphereGeometry(0.1, 16, 12);
+  function route(w, pin = null) {
+    way.clear(); // the steps and the pin share geometries and one material: nothing to free
     wayTo = w?.pts?.length > 1 ? { end: w.pts.at(-1), name: w.name, pts: w.pts } : null;
+    pinAt = pin;
     if (wayTo) footsteps(w.pts, way, () => M.way);
+    if (pin) {
+      const post = new T.Mesh(POST, M.dot), head = new T.Mesh(HEAD, M.dot);
+      post.position.set(pin.x, 0.3, pin.z); head.position.set(pin.x, 0.62, pin.z);
+      way.add(post, head);
+    }
     render();
   }
 
@@ -296,7 +304,7 @@ export function createScene(canvas, labelBox = null, { grid = true, wallOpacity 
 
   colours();
   const themeWatch = matchMedia('(prefers-color-scheme: dark)');
-  const recolour = () => { colours(); route(wayTo); };
+  const recolour = () => { colours(); route(wayTo, pinAt); };
   themeWatch.addEventListener('change', recolour);
 
   function dispose() { themeWatch.removeEventListener('change', recolour); clearLayer(); texture?.dispose(); renderer.dispose(); labelBox.replaceChildren(); }

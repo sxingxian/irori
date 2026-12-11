@@ -6,7 +6,7 @@ import { addMonths, createUpkeep } from '../src/upkeep.js';
 function setup() {
   const db = openDb(':memory:');
   let day = '2026-12-01', told = 0;
-  const up = createUpkeep(db, { rooms: () => [{ id: 'rk', name: 'Kitchen' }], today: () => day, tell: () => told++ });
+  const up = createUpkeep(db, { rooms: () => [{ id: 'rk', name: 'Kitchen', x1: 0, z1: 0, x2: 4, z2: 4 }, { id: 'rl', name: 'Living room', x1: 4, z1: 0, x2: 9, z2: 4 }], today: () => day, tell: () => told++ });
   const notices = () => db.prepare("SELECT title, audience FROM notices WHERE kind = 'upkeep' ORDER BY id").all().map((n) => `${n.audience}: ${n.title}`);
   return {
     db, up, notices, told: () => told, setDay: (d) => { day = d; },
@@ -95,6 +95,30 @@ test('Needs you lists what’s due within a week or late, with Done only where i
   assert.deepEqual(up.needs(sam).map((x) => [x.title, x.left, x.act, x.room]), [['TV warranty', -3, null, null], ['Fridge water filter', 4, 'done', 'Kitchen']]);
   assert.deepEqual(up.needs(home).map((x) => x.act), [null, null]);
   assert.ok(notices().length >= 2);
+});
+
+test('a spot inside a drawn room sets the room; a photo is one per item; children only look', () => {
+  const { up, db, sam, kit, guest } = setup();
+  const id = up.add(sam, filter).id;
+  assert.equal(up.setSpot(sam, id, { spot: { x: 20, z: 20 } }).error, 'outside', 'tap inside a room');
+  assert.equal(up.setSpot(sam, id, { spot: { x: '1', z: 1 } }).error, 'bad_spot');
+  assert.equal(up.setSpot(sam, id, { spot: { x: 1, z: 1 }, where: 'a\u202eb' }).error, 'bad_text');
+  assert.equal(up.setSpot(kit, id, { spot: { x: 1, z: 1 } }).error, 'not_allowed');
+  let r = up.setSpot(sam, id, { spot: { x: 6.123, z: 2 }, where: 'Under the sink. ' });
+  assert.deepEqual([r.item.spot, r.item.where, r.item.room, r.item.roomName], [{ x: 6.12, z: 2 }, 'Under the sink', 'rl', 'Living room']);
+  r = up.update(sam, id, { ...filter, room: 'rl' });
+  assert.deepEqual(up.one(sam, id).item.spot, { x: 6.12, z: 2 }, 'same room keeps the spot');
+  up.update(sam, id, { ...filter, room: 'rk' });
+  assert.equal(up.one(sam, id).item.spot, null, 'another room takes it away');
+
+  assert.equal(up.setPhoto(sam, id, null).error, 'bad_photo');
+  assert.equal(up.setPhoto(kit, id, Buffer.from([1])).error, 'not_allowed');
+  assert.equal(up.setPhoto(sam, id, Buffer.from([0xff, 0xd8, 1]), 1234).item.photo, 1234);
+  assert.equal(up.photo(kit, id).length, 3, 'children see it');
+  assert.equal(up.photo(guest, id), null);
+  assert.equal(up.one(guest, id).error, 'not_allowed');
+  up.remove(sam, id);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM upkeep_photo').get().n, 0, 'the photo goes with it');
 });
 
 test('a page past the end shows the last; soon counts what’s due within 30 days', () => {

@@ -3,6 +3,7 @@
 // guests see nothing. Reminders go out 30, 7 and 0 days ahead, once each, to admins and adults.
 import { dayOk } from './calendar.js';
 import { notify } from './notify.js';
+import { roomAt } from '../public/route.js';
 
 export const KINDS = ['warranty', 'filter', 'service', 'battery'];
 const MAX = 300;
@@ -41,7 +42,10 @@ function clean(body, rooms) {
 const row = (r, today, rooms) => ({
   id: r.id, name: r.name, kind: r.kind, due: r.due, every: r.every, room: r.room,
   roomName: rooms.find((x) => x.id === r.room)?.name ?? null, left: daysBetween(today, r.due),
+  spot: r.x === null ? null : { x: r.x, z: r.z }, where: r.spot ?? '', photo: r.photo_at ?? null,
 });
+const SELECT = 'SELECT u.*, p.at AS photo_at FROM upkeep u LEFT JOIN upkeep_photo p ON p.item_id = u.id';
+const metres = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 100 ? Math.round(v * 100) / 100 : null);
 
 // rooms(): the drawn rooms [{id, name}], for the room each item is in. today(): the home's day now.
 export function createUpkeep(db, { rooms = () => [], today, tell = () => {} }) {
@@ -51,7 +55,7 @@ export function createUpkeep(db, { rooms = () => [], today, tell = () => {} }) {
     if (!canSee(profile)) return { error: 'not_allowed' };
     const total = db.prepare('SELECT COUNT(*) AS n FROM upkeep').get().n, pages = Math.max(1, Math.ceil(total / PAGE));
     const p = Number.isSafeInteger(page) && page > 0 ? Math.min(page, pages - 1) : 0, t = today(), rs = rooms();
-    const items = db.prepare('SELECT * FROM upkeep ORDER BY due, id LIMIT ? OFFSET ?').all(PAGE, p * PAGE).map((r) => row(r, t, rs));
+    const items = db.prepare(`${SELECT} ORDER BY u.due, u.id LIMIT ? OFFSET ?`).all(PAGE, p * PAGE).map((r) => row(r, t, rs));
     const soon = db.prepare('SELECT COUNT(*) AS n FROM upkeep WHERE due <= ?').get(addDays(t, 30)).n;
     return { items, total, soon, page: p, size: PAGE, canChange: canChange(profile), rooms: rs.map(({ id, name }) => ({ id, name })) };
   }
@@ -74,8 +78,9 @@ export function createUpkeep(db, { rooms = () => [], today, tell = () => {} }) {
     const c = clean(body, rooms());
     if (c.error) return c;
     const { name, kind, due, every, room } = c.value;
-    // A new due day starts its reminders again.
-    db.prepare('UPDATE upkeep SET name = ?, kind = ?, due = ?, every = ?, room = ?, reminded = CASE WHEN due = ? THEN reminded END WHERE id = ?').run(name, kind, due, every, room, due, id);
+    // A new due day starts its reminders again; a new room takes away a spot that was in the old one.
+    db.prepare(`UPDATE upkeep SET name = ?, kind = ?, due = ?, every = ?, room = ?, reminded = CASE WHEN due = ? THEN reminded END,
+                x = CASE WHEN room IS ? THEN x END, z = CASE WHEN room IS ? THEN z END, spot = CASE WHEN room IS ? THEN spot END WHERE id = ?`).run(name, kind, due, every, room, due, room, room, room, id);
     changed(now);
     return { id, name };
   }
@@ -127,7 +132,49 @@ export function createUpkeep(db, { rooms = () => [], today, tell = () => {} }) {
   }
   const count = () => db.prepare('SELECT COUNT(*) AS n FROM upkeep').get().n;
 
-  return { list, add, update, remove, done, remind, needs, count };
+  // One item, for the Map's item view.
+  function one(profile, id) {
+    if (!canSee(profile)) return { error: 'not_allowed' };
+    const r = Number.isSafeInteger(id) && db.prepare(`${SELECT} WHERE u.id = ?`).get(id);
+    return r ? { item: row(r, today(), rooms()), canChange: canChange(profile) } : { error: 'not_found' };
+  }
+
+  // Its spot: inside a drawn room, which becomes the room it's in. null takes the spot away.
+  function setSpot(profile, id, body = {}) {
+    if (!canChange(profile)) return { error: 'not_allowed' };
+    const old = get(id);
+    if (!old) return { error: 'not_found' };
+    if (body.spot === null) { db.prepare('UPDATE upkeep SET x = NULL, z = NULL, spot = NULL WHERE id = ?').run(id); tell(); return one(profile, id); }
+    const x = metres(body.spot?.x), z = metres(body.spot?.z);
+    const where = typeof body.where === 'string' ? body.where.trim().replace(/[.\s]+$/, '') : '';
+    if (x === null || z === null) return { error: 'bad_spot' };
+    if ([...where].length > 80 || BAD_CHARS.test(where)) return { error: 'bad_text' };
+    const room = roomAt({ rooms: rooms() }, { x, z });
+    if (!room) return { error: 'outside' };
+    db.prepare('UPDATE upkeep SET x = ?, z = ?, spot = ?, room = ? WHERE id = ?').run(x, z, where || null, room.id, id);
+    tell();
+    return one(profile, id);
+  }
+
+  // One photo per item, already cleaned by the caller (a JPEG with its metadata stripped).
+  function setPhoto(profile, id, jpeg, now = Date.now()) {
+    if (!canChange(profile)) return { error: 'not_allowed' };
+    if (!get(id)) return { error: 'not_found' };
+    if (!jpeg) return { error: 'bad_photo' };
+    db.prepare('INSERT INTO upkeep_photo (item_id, data, at) VALUES (?, ?, ?) ON CONFLICT(item_id) DO UPDATE SET data = excluded.data, at = excluded.at').run(id, jpeg, now);
+    tell();
+    return one(profile, id);
+  }
+  function removePhoto(profile, id) {
+    if (!canChange(profile)) return { error: 'not_allowed' };
+    if (!get(id)) return { error: 'not_found' };
+    db.prepare('DELETE FROM upkeep_photo WHERE item_id = ?').run(id);
+    tell();
+    return one(profile, id);
+  }
+  const photo = (profile, id) => (canSee(profile) && Number.isSafeInteger(id) ? db.prepare('SELECT data FROM upkeep_photo WHERE item_id = ?').get(id)?.data ?? null : null);
+
+  return { list, add, update, remove, done, remind, needs, count, one, setSpot, setPhoto, removePhoto, photo };
 }
 
 function addDays(day, n) {

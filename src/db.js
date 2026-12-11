@@ -232,6 +232,16 @@ const MIGRATIONS = [
      created_at INTEGER NOT NULL
    ) STRICT;
    CREATE INDEX upkeep_due ON upkeep(due);`,
+  // Where an upkeep item is: a spot on the drawn plan in metres, a few words to find it, and one photo
+  // (a JPEG with its metadata stripped, like the background photo).
+  `ALTER TABLE upkeep ADD COLUMN x REAL;
+   ALTER TABLE upkeep ADD COLUMN z REAL;
+   ALTER TABLE upkeep ADD COLUMN spot TEXT;
+   CREATE TABLE upkeep_photo (
+     item_id INTEGER PRIMARY KEY REFERENCES upkeep(id) ON DELETE CASCADE,
+     data BLOB NOT NULL,
+     at INTEGER NOT NULL
+   ) STRICT;`,
 ];
 
 export function openDb(file) {

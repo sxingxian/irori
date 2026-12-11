@@ -1,4 +1,4 @@
-import { $, esc, drawPager } from './ui.js';
+import { $, api, esc, drawPager, toast, photoData, MESSAGES } from './ui.js';
 import { UL, SOURCES } from './utilities.js';
 import { roomAt, routeTo, segDist } from './route.js';
 
@@ -10,6 +10,7 @@ const LAYERS = 'irori.layers', FROM = 'irori.from', SIZE = 4;
 const BACK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6l-6 6 6 6"/></svg>';
 const ROUTE = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M8 19h8a3 3 0 0 0 0-6H8a3 3 0 0 1 0-6h8"/></svg>';
 let L = null, tab = 'rooms', sel = null, way = null, pages = { shut: 0, list: 0 }, redraw = () => {};
+let item = null, canChange = false, placing = null; // the upkeep item shown, and its pin being placed
 let on = new Set();
 try { on = new Set(JSON.parse(localStorage.getItem(LAYERS) || '[]').filter((k) => Object.hasOwn(UL, k))); } catch {}
 const keep = () => { try { localStorage.setItem(LAYERS, JSON.stringify([...on])); } catch {} };
@@ -45,8 +46,92 @@ export function hitAt(p) {
 
 const find = (id) => L?.runs.find((u) => u.id === id) ?? L?.points.find((p) => p.id === id) ?? null;
 export function state() {
+  if (tab === 'item' && item) {
+    const at = placing?.x !== undefined ? placing : item.spot, r = !placing && at && routeTo(L, fromRoom(), { ...at, name: item.name, where: item.where });
+    return { kinds: on, sel: null, way: r ? { pts: r.pts, name: item.name } : null, pin: at ? { x: at.x, z: at.z, name: r ? null : item.name } : null };
+  }
   const w = way && find(way), r = w && routeTo(L, fromRoom(), w);
-  return { kinds: on, sel, way: r ? { pts: r.pts, name: w.name } : null };
+  return { kinds: on, sel, way: r ? { pts: r.pts, name: w.name } : null, pin: null };
+}
+// A tap on the map: places the pin while placing, else opens the utility line under it.
+export function tap({ id, at }) {
+  if (tab === 'item' && placing) {
+    if (!roomAt(L, at)) return toast('Tap inside a room.');
+    placing = { ...placing, x: Math.round(at.x * 100) / 100, z: Math.round(at.z * 100) / 100 };
+    return redraw();
+  }
+  if (id) pick(id);
+}
+
+/* ---------- an upkeep item on the Map: its spot, its photo, and the way there */
+
+const MSG = { ...MESSAGES, outside: 'Tap inside a room.', bad_text: 'Say where in up to 80 characters.', bad_photo: 'That photo couldn’t be used. Try a JPEG.', not_allowed: 'Only admins and adults can change Upkeep.', not_found: 'That item is gone. It may have been removed on another screen.' };
+export async function showItem(id) {
+  const r = await api('GET', `/api/upkeep/${Number(id)}`);
+  if (r.status !== 200) return toast(MSG[r.error] ?? 'That didn’t open. Try again.');
+  item = r.item; canChange = r.canChange; placing = null; sel = null; way = null; tab = 'item';
+  if (location.hash === '#map') redraw(); else location.hash = '#map';
+}
+async function refreshItem() {
+  if (!item) return;
+  const r = await api('GET', `/api/upkeep/${item.id}`);
+  if (r.status === 200) { item = r.item; canChange = r.canChange; } else { item = null; tab = 'rooms'; }
+  redraw();
+}
+const leftText = (n) => (n < 0 ? `${-n} day${n === -1 ? '' : 's'} late` : n === 0 ? 'Due today' : `${n} day${n === 1 ? '' : 's'} left`);
+const KIND = { filter: 'Filter', service: 'Service', battery: 'Battery', warranty: 'Warranty' };
+const PIN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6.2 7-12a7 7 0 0 0-14 0c0 5.8 7 12 7 12z"/><circle cx="12" cy="9" r="2.5"/></svg>';
+const CAMERA = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>';
+const BIN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg>';
+
+function itemView() {
+  const x = item, has = !!x.spot, rooms = [...L.rooms].sort((a, b) => a.name.localeCompare(b.name));
+  const head = `<div class="uhd"><a class="pill ib" href="#upkeep" aria-label="Back to Upkeep" title="Back to Upkeep">${BACK}</a><h2>${esc(x.name)}</h2></div>`
+    + `<p class="meta">${[KIND[x.kind], x.roomName && esc(x.roomName)].filter(Boolean).join(' · ')} · <span class="${x.left <= 7 ? 'late' : ''}">${leftText(x.left)}</span></p>`
+    + (x.photo ? `<img class="itemimg" src="/api/upkeep/${x.id}/photo?v=${Number(x.photo)}" alt="Photo of ${esc(x.name)}">` : '');
+  if (placing) {
+    const at = placing.x !== undefined ? roomAt(L, placing) : null;
+    return head + `<h3>Where is it?</h3><p class="meta">${at ? `In the ${esc(at.name)}. Tap again to move the pin.` : 'Tap the map where it is.'}</p>`
+      + `<label class="lbl" for="upWhere">Where exactly (helps people find it)</label><input class="f" id="upWhere" maxlength="80" autocomplete="off" placeholder="Under the sink, behind the panel" value="${esc(placing.where)}">`
+      + `<div class="acts tight lyall"><button class="pill solid" type="button" data-spot="save"${at ? '' : ' disabled'}>Save spot</button><button class="pill" type="button" data-spot="cancel">Cancel</button></div>`;
+  }
+  const acts = canChange ? `<div class="acts tight lyall"><button class="pill${has ? '' : ' solid'}" type="button" data-spot="place">${PIN}${has ? 'Move pin' : 'Place on map'}</button>`
+    + `<button class="pill" type="button" data-photo="add">${CAMERA}${x.photo ? 'Replace photo' : 'Add photo'}</button>`
+    + (x.photo ? `<button class="pill ib" type="button" data-photo="remove" aria-label="Remove photo" title="Remove photo">${BIN}</button>` : '') + '</div>' : '';
+  const r = has && routeTo(L, fromRoom(), { ...x.spot, name: x.name, where: x.where });
+  return head + (has ? `<div class="r"><div class="txt">Where<small>${esc(x.where || `In the ${x.roomName ?? 'house'}`)}</small></div></div>` : `<div class="r"><div class="txt">No spot yet<small>${canChange ? 'Place it on the map so everyone can find it.' : 'An admin or an adult can place it on the map.'}</small></div></div>`)
+    + acts
+    + (has ? `<h3>How to get there</h3><label class="lbl" for="uFrom">Where are you?</label><select class="f" id="uFrom"><option value="">Pick a room</option>${rooms.map((o) => `<option value="${o.id}"${o.id === fromRoom() ? ' selected' : ''}>${esc(o.name)}</option>`).join('')}</select>`
+      + (r ? `<ol class="dirs">${r.steps.map((t) => `<li>${esc(t)}</li>`).join('')}</ol><p class="meta num">${r.ok ? `About ${Math.max(1, Math.round(r.m))} m, ${Math.max(5, Math.ceil(r.m / 1.2 / 5) * 5)} seconds’ walk.` : 'No doorway on the map joins these rooms yet, so the line is drawn straight.'}</p>` : '') : '');
+}
+
+async function itemAction(t) {
+  const d = t.dataset;
+  if (d.spot === 'place') { placing = { where: item.where, ...(item.spot ?? {}) }; return redraw(); }
+  if (d.spot === 'cancel') { placing = null; return redraw(); }
+  if (d.spot === 'save') {
+    t.disabled = true;
+    const r = await api('PUT', `/api/upkeep/${item.id}/spot`, { spot: { x: placing.x, z: placing.z }, where: $('#upWhere').value });
+    if (r.status !== 200) { t.disabled = false; return toast(MSG[r.error] ?? 'That didn’t save. Try again.'); }
+    item = r.item; placing = null; toast('Spot saved.');
+    return redraw();
+  }
+  if (d.photo === 'add') return $('#upPhotoFile').click();
+  if (d.photo === 'remove') {
+    const r = await api('DELETE', `/api/upkeep/${item.id}/photo`);
+    if (r.status !== 200) return toast(MSG[r.error] ?? 'That didn’t work. Try again.');
+    item = r.item; toast('Photo removed.');
+    return redraw();
+  }
+}
+async function addPhoto(file) {
+  if (!file || !item) return;
+  const data = await photoData(file, 1600);
+  if (!data) return;
+  const r = await api('PUT', `/api/upkeep/${item.id}/photo`, { data });
+  if (r.status !== 200) return toast(MSG[r.error] ?? 'That photo didn’t save. Try again.');
+  item = r.item; toast('Photo added.');
+  redraw();
 }
 export function pick(id) {
   const o = find(id);
@@ -106,7 +191,8 @@ export function panel(layout, roomsHtml) {
   L = layout;
   if (sel && !find(sel)) sel = null;
   if (way && !find(way)) way = null;
-  if (!has()) tab = 'rooms';
+  if (tab === 'item' && item) { $('#mapRooms').innerHTML = itemView(); $('#mapRooms').hidden = false; return; }
+  if (tab === 'item' || !has()) tab = 'rooms';
   const o = sel && find(sel);
   const tabs = has() ? `<div class="tabs" role="group" aria-label="Show"><button class="pill" type="button" data-mt="rooms" aria-pressed="${tab === 'rooms'}">Rooms</button><button class="pill" type="button" data-mt="utils" aria-pressed="${tab === 'utils'}">Utilities</button></div>` : '';
   const body = tab === 'utils' ? (o ? detailView(o) : listView()) : roomsHtml;
@@ -114,10 +200,18 @@ export function panel(layout, roomsHtml) {
   $('#mapRooms').hidden = !(tabs || body);
 }
 
-export function startMapUtils(onChange) {
+export function startMapUtils(onChange, live) {
   redraw = onChange;
   const box = $('#mapRooms');
+  live.addEventListener('upkeep', () => { if (tab === 'item' && !placing && !document.hidden) refreshItem(); });
+  const file = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', id: 'upPhotoFile', hidden: true });
+  file.addEventListener('change', () => { const f = file.files[0]; file.value = ''; addPhoto(f); });
+  document.body.append(file);
+  addEventListener('hashchange', () => { if (location.hash !== '#map' && tab === 'item') { tab = 'rooms'; item = null; placing = null; } });
+  box.addEventListener('input', (e) => { if (e.target.id === 'upWhere' && placing) placing.where = e.target.value; });
   box.addEventListener('click', (e) => {
+    const it = e.target.closest('[data-spot],[data-photo]');
+    if (it) return itemAction(it);
     const t = e.target.closest('[data-mt],[data-ly],[data-lyall],[data-uback],[data-usel],[data-ugo],[data-pg]');
     if (!t) return;
     const d = t.dataset;
