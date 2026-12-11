@@ -3,6 +3,7 @@
    Drawing happens on demand, never in a loop, so an idle editor costs nothing. */
 import * as T from './vendor/three-0.187.0/three.module.js';
 import { CAT, partsOf, liftOf } from './furniture.js';
+import { UL } from './utilities.js';
 
 const WALL_H = 0.9;   // metres; low, so walls never hide the room behind them
 const WALL_T = 0.12;
@@ -43,6 +44,7 @@ export function createScene(canvas, labelBox = null, { grid = true, wallOpacity 
       line: new T.LineBasicMaterial({ color: C.lamp }),
       dot: new T.MeshBasicMaterial({ color: C.lamp }), hov: new T.MeshBasicMaterial({ color: C.ink, transparent: true, opacity: 0.5 }), cal: new T.MeshBasicMaterial({ color: C.alert }),
     };
+    for (const k of Object.keys(UL)) M[`u-${k}`] = cssColour(UL[k].c);
     for (const k of FINISH) M[k] = new T.MeshStandardMaterial({ color: cssColour(`--m-${k}`), roughness: k === 'metal' || k === 'screen' ? 0.35 : 0.8, metalness: k === 'metal' ? 0.35 : 0 });
     scene.clear();
     scene.add(new T.HemisphereLight(0xffffff, 0x444444, dark ? 1.4 : 1.1));
@@ -80,12 +82,12 @@ export function createScene(canvas, labelBox = null, { grid = true, wallOpacity 
   }
 
   function clearLayer() {
-    for (const o of layer.children) { o.geometry?.dispose(); if (o.userData.own) o.material.dispose(); }
+    for (const o of layer.children) { if (!o.userData.shared) o.geometry?.dispose(); if (o.userData.own) o.material.dispose(); }
     layer.clear();
   }
 
   // Everything the editor shows, rebuilt whole: plans are small, and this keeps state in one place (the layout).
-  function draw(L, { sel = null, image = null, imgSize = null, chain = null, hover = null, rect = null, cal = [], tool = '', lit = null, names = true } = {}) {
+  function draw(L, { sel = null, image = null, imgSize = null, chain = null, hover = null, rect = null, cal = [], tool = '', lit = null, names = true, utils = null } = {}) {
     clearLayer();
     if (image && L.plan && imgSize) {
       if (textureFor !== image) { texture?.dispose(); texture = new T.TextureLoader().load(`/api/layout/image?v=${Number(image)}`, () => render()); texture.colorSpace = T.SRGBColorSpace; textureFor = image; }
@@ -110,6 +112,7 @@ export function createScene(canvas, labelBox = null, { grid = true, wallOpacity 
       seg(from, l, sel === w.id ? M.wallSel : M.wall);
     }
     for (const f of L.furn) piece(f, L.furn, sel === f.id);
+    if (utils) utilities(L, utils, sel);
     if (chain && hover) layer.add(new T.Line(new T.BufferGeometry().setFromPoints([new T.Vector3(chain.x, 0.08, chain.z), new T.Vector3(hover.x, 0.08, hover.z)]), M.line));
     if (rect) { const x1 = Math.min(rect.a.x, rect.b.x), z1 = Math.min(rect.a.z, rect.b.z); box(Math.abs(rect.b.x - rect.a.x), 0.05, Math.abs(rect.b.z - rect.a.z), x1 + Math.abs(rect.b.x - rect.a.x) / 2, 0.05, z1 + Math.abs(rect.b.z - rect.a.z) / 2, M.ghost); }
     if (chain) dot(chain, M.dot);
@@ -172,6 +175,38 @@ export function createScene(canvas, labelBox = null, { grid = true, wallOpacity 
     }
     render();
     return trails.length > 0;
+  }
+
+  // Utility lines and points, drawn through walls and floors (x-ray) at each kind's height. Estimates are faint.
+  const ROD = new T.CylinderGeometry(1, 1, 1, 8), BALL = new T.SphereGeometry(1, 14, 10), up = new T.Vector3(0, 1, 0);
+  function utilities(L, kinds, sel) {
+    const mat = (k, faint) => { const m = new T.MeshBasicMaterial({ color: M[`u-${k}`], transparent: true, opacity: faint ? 0.45 : 0.95, depthTest: false, depthWrite: false }); return m; };
+    const add = (mesh) => { mesh.renderOrder = 5; mesh.userData.own = true; mesh.userData.shared = true; layer.add(mesh); };
+    for (const u of L.runs) {
+      if (!kinds.has(u.L)) continue;
+      const y = 0.04 + UL[u.L].y * FURN_Y, r = sel === u.id ? 0.06 : 0.035, m = mat(u.L, u.src === 'estimated' && sel !== u.id);
+      for (let i = 1; i < u.pts.length; i++) {
+        const a = new T.Vector3(u.pts[i - 1][0], y, u.pts[i - 1][1]), b = new T.Vector3(u.pts[i][0], y, u.pts[i][1]), l = a.distanceTo(b);
+        if (l < 0.01) continue;
+        const rod = new T.Mesh(ROD, m);
+        rod.scale.set(r, l + r, r);
+        rod.position.copy(a).add(b).multiplyScalar(0.5);
+        rod.quaternion.setFromUnitVectors(up, b.clone().sub(a).normalize());
+        add(rod);
+      }
+    }
+    for (const p of L.points) {
+      if (!kinds.has(p.L)) continue;
+      const ball = new T.Mesh(BALL, mat(p.L, false));
+      ball.scale.setScalar(sel === p.id ? 0.16 : p.shut ? 0.12 : 0.09);
+      ball.position.set(p.x, 0.04 + UL[p.L].y * FURN_Y, p.z);
+      add(ball);
+      if (sel === p.id || p.shut) { // shut-offs wear a ring; the selected one a lamp-coloured one
+        const ring = new T.Mesh(new T.TorusGeometry(0.17, 0.018, 6, 28), mat(p.L, false));
+        if (sel === p.id) ring.material.color = C.lamp;
+        ring.rotation.x = -Math.PI / 2; ring.position.copy(ball.position); ring.renderOrder = 5; ring.userData.own = true; layer.add(ring);
+      }
+    }
   }
 
   function aim() {

@@ -17,6 +17,8 @@
 --m-fabric:light-dark(#52708f,#4e6b8b);--m-cushion:light-dark(#869fbb,#7891ad);--m-linen:light-dark(#e9e3d6,#d6cfc2);--m-throw:light-dark(#bd7454,#b06f52);
 --m-leaf:light-dark(#5d8c4a,#5c8b48);--m-pot:light-dark(#b56c46,#a9653f);--m-rug:light-dark(#c39a73,#8d6c52);--m-top:light-dark(#ddd7cc,#c3bdb2);
 --m-water:light-dark(#b9d6e3,#9fc3d4);--m-green:light-dark(#4f8f6a,#3f7d59);--m-screen:light-dark(#22344d,#2c4a73);
+/* utility layers */
+--u-water:light-dark(#2f6fb8,#6fa6e6);--u-hot:light-dark(#b25a33,#e0895f);--u-drain:light-dark(#786b5b,#a99a89);--u-power:light-dark(#7650c2,#a68ae6);--u-data:light-dark(#1d8466,#5cc2a0);--u-air:light-dark(#a8467a,#e08bba);--u-gas:light-dark(#86862a,#c9c56a);
 --r:26px;--ease:cubic-bezier(.22,1,.36,1)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 
@@ -375,6 +377,9 @@ body.back{display:grid;place-items:center;min-height:100vh;padding:24px}body.bac
 .plan .room.sel text{fill:var(--ink)}
 .plan .furn rect{fill:var(--step2);stroke:var(--mute);stroke-width:.02}.plan .furn .m-wall,.plan .furn .m-ceiling{fill:none;stroke-dasharray:.08 .06}
 .plan .furn rect.sel{fill:color-mix(in srgb,var(--lamp) 30%,transparent);stroke:var(--lamp);stroke-width:.04}
+.k-water{--c:var(--u-water)}.k-hot{--c:var(--u-hot)}.k-drain{--c:var(--u-drain)}.k-power{--c:var(--u-power)}.k-data{--c:var(--u-data)}.k-air{--c:var(--u-air)}.k-gas{--c:var(--u-gas)}
+.plan .utils polyline{fill:none;stroke:var(--c);stroke-width:.07;stroke-linejoin:round}.plan .utils circle{fill:var(--c)}.plan .utils .estimated{opacity:.5;stroke-dasharray:.2 .12}.plan .utils .sel{stroke-width:.12;opacity:1}.plan .utils circle.shut{stroke:var(--ink);stroke-width:.03}.plan .utils circle.sel{stroke:var(--lamp);stroke-width:.06}
+.lyk{display:inline-block;width:10px;height:10px;border-radius:99px;background:var(--c);margin-right:8px;flex:none}
 .plan .grid{pointer-events:none}.plan pattern path{fill:none;stroke:var(--step2);stroke-width:1px;vector-effect:non-scaling-stroke}
 .plan .ghost{fill:color-mix(in srgb,var(--lamp) 14%,transparent);stroke:var(--lamp);stroke-width:.06;stroke-dasharray:.15 .1}
 .plan .len{font-size:.28px;fill:var(--ink);text-anchor:middle;font-weight:600;paint-order:stroke;stroke:var(--bg);stroke-width:.08}
