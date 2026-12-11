@@ -57,9 +57,10 @@ export function createScene(canvas, labelBox = null, { grid = true, wallOpacity 
       g.material.transparent = true; g.material.opacity = 0.18;
       scene.add(g);
     }
-    scene.add(layer, walks);
+    M.way = new T.MeshBasicMaterial({ color: C.lamp, transparent: true, opacity: 0.9, depthWrite: false });
+    scene.add(layer, walks, way);
   }
-  const layer = new T.Group(), walks = new T.Group(); // walks: footsteps, kept across redraws
+  const layer = new T.Group(), walks = new T.Group(), way = new T.Group(); // walks: footsteps, kept across redraws; way: the route asked for
   const box = (w, h, d, x, y, z, mat, ry = 0) => { const m = new T.Mesh(new T.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); m.rotation.y = ry; layer.add(m); return m; };
   const dot = (p, mat, r = 0.09) => { const m = new T.Mesh(new T.CylinderGeometry(r, r, 0.02, 20), mat); m.position.set(p.x, 0.06, p.z); layer.add(m); };
   let texture = null, textureFor = null;
@@ -131,7 +132,7 @@ export function createScene(canvas, labelBox = null, { grid = true, wallOpacity 
   function placeLabels() {
     if (!labelBox) return;
     const w = canvas.clientWidth, h = canvas.clientHeight;
-    labelBox.replaceChildren(...[...lastLabels, ...trails.map((t) => ({ x: t.end.x, z: t.end.z, text: t.name, cls: 'tag', o: t.tagOpacity }))].map((l) => {
+    labelBox.replaceChildren(...[...lastLabels, ...(wayTo ? [{ x: wayTo.end.x, z: wayTo.end.z, text: wayTo.name, cls: 'tag' }] : []), ...trails.map((t) => ({ x: t.end.x, z: t.end.z, text: t.name, cls: 'tag', o: t.tagOpacity }))].map((l) => {
       const v = new T.Vector3(l.x, 0.1, l.z).project(camera), el = document.createElement('span');
       el.className = l.cls;
       el.textContent = l.text;
@@ -144,21 +145,26 @@ export function createScene(canvas, labelBox = null, { grid = true, wallOpacity 
   // Footsteps along a path, left and right in turn, appearing one by one, then fading, with a name tag at the end.
   // With reduced motion they appear all at once and go all at once.
   const trails = [];
-  function walk(pts, name, still = false) {
+  function footsteps(pts, group, material) {
     const steps = [];
     let side = 1;
     for (let i = 1; i < pts.length; i++) {
       const a = pts[i - 1], b = pts[i], l = Math.hypot(b.x - a.x, b.z - a.z), ux = (b.x - a.x) / l, uz = (b.z - a.z) / l;
+      if (!(l > 0.01)) continue;
       for (let d = steps.length ? 0.15 : 0.3; d < l - 0.15; d += 0.3) {
-        const m = new T.Mesh(STEP, new T.MeshBasicMaterial({ color: C.ink, transparent: true, opacity: 0, depthWrite: false }));
+        const m = new T.Mesh(STEP, material());
         m.rotation.order = 'YXZ'; m.rotation.set(-Math.PI / 2, Math.atan2(-ux, -uz), 0);
         m.scale.set(0.09, 0.16, 1);
         m.position.set(a.x + ux * d - uz * 0.07 * side, 0.06, a.z + uz * d + ux * 0.07 * side);
         side = -side;
         steps.push(m);
-        walks.add(m);
+        group.add(m);
       }
     }
+    return steps;
+  }
+  function walk(pts, name, still = false) {
+    const steps = footsteps(pts, walks, () => new T.MeshBasicMaterial({ color: C.ink, transparent: true, opacity: 0, depthWrite: false }));
     trails.push({ steps, name, end: pts.at(-1), t0: performance.now(), still, tagOpacity: 0 });
   }
   // Moves the footsteps on; false once none are left.
@@ -175,6 +181,35 @@ export function createScene(canvas, labelBox = null, { grid = true, wallOpacity 
     }
     render();
     return trails.length > 0;
+  }
+
+  // The way to somewhere: lamp-coloured footsteps that stay until another way is asked for, or none.
+  let wayTo = null;
+  function route(w) {
+    way.clear(); // the steps share one geometry and one material: nothing to free
+    wayTo = w?.pts?.length > 1 ? { end: w.pts.at(-1), name: w.name, pts: w.pts } : null;
+    if (wayTo) footsteps(w.pts, way, () => M.way);
+    render();
+  }
+
+  // The utility line or point under a tap, measured on the screen so lines high on a wall are easy to hit.
+  function pick(e, L, kinds) {
+    aim(); camera.updateMatrixWorld();
+    const r = canvas.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top;
+    const at = (x, y, z) => { const v = new T.Vector3(x, y, z).project(camera); return { x: ((v.x + 1) / 2) * r.width, z: ((1 - v.y) / 2) * r.height }; };
+    const p = { x: px, z: py }, h = (k) => 0.04 + UL[k].y * FURN_Y;
+    const pt = L.points.filter((q) => kinds.has(q.L)).map((q) => ({ id: q.id, d: Math.hypot(at(q.x, h(q.L), q.z).x - px, at(q.x, h(q.L), q.z).z - py) })).sort((a, b) => a.d - b.d)[0];
+    if (pt && pt.d < 18) return pt.id;
+    let best = null;
+    for (const u of L.runs) if (kinds.has(u.L)) {
+      const q = u.pts.map(([x, z]) => at(x, h(u.L), z));
+      for (let i = 1; i < q.length; i++) {
+        const a = q[i - 1], b = q[i], dx = b.x - a.x, dz = b.z - a.z, l2 = dx * dx + dz * dz;
+        const t = l2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / l2)) : 0, d = Math.hypot(p.x - a.x - t * dx, p.z - a.z - t * dz);
+        if (d < 14 && (!best || d < best.d)) best = { id: u.id, d };
+      }
+    }
+    return best?.id ?? null;
   }
 
   // Utility lines and points, drawn through walls and floors (x-ray) at each kind's height. Estimates are faint.
@@ -261,7 +296,7 @@ export function createScene(canvas, labelBox = null, { grid = true, wallOpacity 
 
   colours();
   const themeWatch = matchMedia('(prefers-color-scheme: dark)');
-  const recolour = () => { colours(); render(); };
+  const recolour = () => { colours(); route(wayTo); };
   themeWatch.addEventListener('change', recolour);
 
   function dispose() { themeWatch.removeEventListener('change', recolour); clearLayer(); texture?.dispose(); renderer.dispose(); labelBox.replaceChildren(); }
@@ -269,5 +304,5 @@ export function createScene(canvas, labelBox = null, { grid = true, wallOpacity 
   // Where a floor point shows on the screen: lets the browser checks tap a spot on the plan.
   canvas.toScreen = (x, z) => { aim(); camera.updateMatrixWorld(); const v = new T.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height]; };
 
-  return { draw, walk, tick, world, zoom, pan, orbit, fit, resize, recolour, dispose, view };
+  return { draw, walk, tick, route, pick, world, zoom, pan, orbit, fit, resize, recolour, dispose, view };
 }

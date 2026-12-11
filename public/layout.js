@@ -1,7 +1,8 @@
 import { $, api, esc, toast, askPin, MESSAGES, photoData } from './ui.js';
 import { CAT, GROUPS, MOUNTS, mountsOf, extent, wallSnap } from './furniture.js';
-import { setHouseLayout } from './house.js';
+import { setHouseLayout, setHouseUtils, onUtilTap } from './house.js';
 import { UL, SOURCES } from './utilities.js';
+import { panel, state, hitAt, pick, startMapUtils } from './maputil.js';
 
 /* The Map: the home's floor plan seen from above, and the layout editor where an admin draws it.
    Everything is in metres; the SVG's viewBox does the zooming. The hub validates whatever is saved. */
@@ -81,19 +82,23 @@ function fit(svg, [x1, z1, x2, z2], pad = 0.8) {
 /* ---------- the Map */
 
 function showMap() {
-  const L = saved.layout, svg = $('#plan');
-  const empty = !L.walls.length && !L.rooms.length;
+  const L = saved.layout, empty = !L.walls.length && !L.rooms.length;
   $('#mapEmpty').hidden = !empty;
   $('#mapEmpty').textContent = role === 'admin' ? 'No layout yet. Edit layout to trace your floor plan.' : 'No layout yet. An admin draws it in Edit layout.';
-  svg.toggleAttribute('hidden', empty); // an SVG has no .hidden property
-  if (!empty) { draw(svg, L); fit(svg, bounds(L)); }
-  const area = (r) => (r.x2 - r.x1) * (r.z2 - r.z1);
-  $('#mapRooms').innerHTML = L.rooms.length ? `<h2>Rooms</h2>${[...L.rooms].sort((a, b) => a.name.localeCompare(b.name)).map((r) =>
-    `<div class="r"><div class="txt">${esc(r.name)}</div><span class="meta num">${area(r).toFixed(1)} m²</span></div>`).join('')}` : '';
-  $('#mapRooms').hidden = !L.rooms.length;
+  $('#plan').toggleAttribute('hidden', empty); // an SVG has no .hidden property
+  if (!empty) fit($('#plan'), bounds(L));
   $('#mapSub').textContent = empty ? '' : `${L.rooms.length} room${L.rooms.length === 1 ? '' : 's'} · ${L.walls.length} wall${L.walls.length === 1 ? '' : 's'}`;
   $('#editMap').hidden = role !== 'admin';
-  setHouseLayout(role === 'guest' ? null : L);
+  setHouseLayout(role === 'guest' ? null : L, paintMap());
+}
+// The flat plan and the side panel, again after a utility layer, a tapped line or the way changes.
+function paintMap() {
+  const L = saved.layout, u = state();
+  if (L.walls.length || L.rooms.length) draw($('#plan'), L, { utils: u.kinds, sel: u.sel, preview: u.way ? `<polyline class="way" points="${u.way.pts.map((q) => `${q.x},${q.z}`).join(' ')}"/>` : '' });
+  const area = (r) => (r.x2 - r.x1) * (r.z2 - r.z1);
+  panel(L, L.rooms.length ? `<h2>Rooms</h2>${[...L.rooms].sort((a, b) => a.name.localeCompare(b.name)).map((r) =>
+    `<div class="r"><div class="txt">${esc(r.name)}</div><span class="meta num">${area(r).toFixed(1)} m²</span></div>`).join('')}` : '');
+  return u;
 }
 
 async function loadImageSize() {
@@ -606,6 +611,14 @@ function cancel(btn) {
 export function startLayout(live) {
   live.addEventListener('layout', () => { if (!ed) load(); });
   $('#editMap').addEventListener('click', openEditor);
+  startMapUtils(() => setHouseUtils(paintMap()));
+  onUtilTap(pick);
+  $('#plan').addEventListener('click', (e) => { // the flat plan, on screens without WebGL
+    const m = $('#plan').getScreenCTM()?.inverse();
+    if (!m) return;
+    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m), id = hitAt({ x: p.x, z: p.y });
+    if (id) pick(id);
+  });
   const svg = $('#edStage');
   svg.addEventListener('pointerdown', down);
   svg.addEventListener('pointermove', move);

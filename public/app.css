@@ -386,6 +386,12 @@ body.back{display:grid;place-items:center;min-height:100vh;padding:24px}body.bac
 .plan .dot{fill:var(--lamp)}.plan .dot.hov{fill:var(--ink);opacity:.5}.plan .dot.cal{fill:var(--alert)}
 .plan image{pointer-events:none}
 #mapRooms .r{margin-top:6px}#mapRooms h2{margin-bottom:10px}
+#mapRooms .tabs{margin-bottom:16px}#mapRooms h3{margin:20px 0 4px}#mapRooms .pager{margin-top:8px}#mapRooms .lyall{margin-top:10px}
+#mapRooms .pick{width:100%;text-align:left}#mapRooms .pick .txt{display:block}
+.uhd{display:flex;align-items:center;gap:10px}#mapRooms .uhd h2{margin:0;overflow-wrap:anywhere}
+#mapRooms .meta .lyk{vertical-align:baseline}
+.dirs{margin:12px 0 0;padding-left:22px;font-size:14.5px}.dirs li+li{margin-top:6px}
+.plan .way{fill:none;stroke:var(--lamp);stroke-width:.08;stroke-dasharray:.12 .18;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
 .editor{position:fixed;inset:0;z-index:20;background:var(--bg)}
 .edstage{position:absolute;inset:0;touch-action:none;cursor:crosshair;overflow:hidden}
 .edplan,#edGl{position:absolute;inset:0;width:100%;height:100%;max-height:none;display:block}
