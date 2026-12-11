@@ -12,6 +12,11 @@
 --lg-lift:0 14px 44px -18px light-dark(rgba(20,20,30,.28),rgba(0,0,0,.6));
 --step:light-dark(rgba(18,19,21,.055),rgba(255,255,255,.055));--step2:light-dark(rgba(18,19,21,.1),rgba(255,255,255,.1));
 --lamp:light-dark(#f2b840,#ffcf70);--lampink:#1d1503;--alert:light-dark(#c8372a,#ff6a5c);
+/* furniture finishes in the 3D layout */
+--m-wood:light-dark(#9a6a3e,#8a6440);--m-dark:light-dark(#3b3e44,#2a2c31);--m-metal:light-dark(#959ba3,#8b9198);--m-white:light-dark(#ecedeb,#d4d6d9);
+--m-fabric:light-dark(#52708f,#4e6b8b);--m-cushion:light-dark(#869fbb,#7891ad);--m-linen:light-dark(#e9e3d6,#d6cfc2);--m-throw:light-dark(#bd7454,#b06f52);
+--m-leaf:light-dark(#5d8c4a,#5c8b48);--m-pot:light-dark(#b56c46,#a9653f);--m-rug:light-dark(#c39a73,#8d6c52);--m-top:light-dark(#ddd7cc,#c3bdb2);
+--m-water:light-dark(#b9d6e3,#9fc3d4);--m-green:light-dark(#4f8f6a,#3f7d59);--m-screen:light-dark(#22344d,#2c4a73);
 --r:26px;--ease:cubic-bezier(.22,1,.36,1)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 
@@ -365,6 +370,8 @@ body.back{display:grid;place-items:center;min-height:100vh;padding:24px}body.bac
 .plan .wall line.door{stroke:var(--lamp);stroke-width:.05;stroke-linecap:butt}
 .plan .sel rect{fill:color-mix(in srgb,var(--lamp) 22%,transparent)}.plan .wall.sel line:not(.door),.plan line.door.sel{stroke:var(--lamp)}
 .plan .room.sel text{fill:var(--ink)}
+.plan .furn rect{fill:var(--step2);stroke:var(--mute);stroke-width:.02}.plan .furn .m-wall,.plan .furn .m-ceiling{fill:none;stroke-dasharray:.08 .06}
+.plan .furn rect.sel{fill:color-mix(in srgb,var(--lamp) 30%,transparent);stroke:var(--lamp);stroke-width:.04}
 .plan .grid{pointer-events:none}.plan pattern path{fill:none;stroke:var(--step2);stroke-width:1px;vector-effect:non-scaling-stroke}
 .plan .ghost{fill:color-mix(in srgb,var(--lamp) 14%,transparent);stroke:var(--lamp);stroke-width:.06;stroke-dasharray:.15 .1}
 .plan .len{font-size:.28px;fill:var(--ink);text-anchor:middle;font-weight:600;paint-order:stroke;stroke:var(--bg);stroke-width:.08}
@@ -385,6 +392,7 @@ body.back{display:grid;place-items:center;min-height:100vh;padding:24px}body.bac
 .edside{position:absolute;z-index:2;top:96px;right:14px;width:340px;max-height:calc(100vh - 110px);overflow:auto}
 .edside .two{display:grid;grid-template-columns:1fr 1fr;gap:10px}.edside .r.pick{margin-top:6px}.edside .keys{font-size:12.5px}
 .edside input[type=range]{width:100%;accent-color:var(--ink)}
+.edside .chips{display:flex;flex-wrap:wrap;gap:6px}.edside .chip{min-height:40px;padding:0 13px;font-size:14px}
 body.editing .app{visibility:hidden}
 @media (max-width:760px){.edbar{top:8px;left:8px;right:8px;transform:none}.tb{min-width:54px;height:52px;font-size:10.5px}.tb.done{position:sticky;right:0;box-shadow:-12px 0 14px -2px var(--solid)}
  .edside{top:auto;left:8px;right:8px;bottom:8px;width:auto;max-height:38vh;padding:16px}.edside h2{font-size:18px}}

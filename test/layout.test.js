@@ -8,17 +8,20 @@ import { setPin } from '../src/members.js';
 import { createHub } from '../src/server.js';
 import { createVault } from '../src/vault.js';
 import { cleanLayout } from '../src/layout.js';
+import { CAT, mountsOf, wallSnap, liftOf } from '../public/furniture.js';
 
 const HOME = {
   walls: [{ id: 'wa', x1: 0, z1: 0, x2: 6, z2: 0 }, { id: 'wb', x1: 6, z1: 0, x2: 6, z2: 5.004 }],
   rooms: [{ id: 'ra', name: ' Living room ', area: 'living_room', x1: 0, z1: 0, x2: 6, z2: 5 }],
   doors: [{ id: 'da', wall: 'wb', t: 0.5, w: 0.9 }],
+  furn: [{ id: 'fa', t: 'sofa', x: 3, z: 4.3, r: 0, m: 'floor' }, { id: 'fb', t: 'aircon', x: 3, z: 0.2, r: 2, m: 'wall' }],
   plan: { scale: 0.01, x: 0, z: 0, opacity: 0.5 },
 };
 
 test('a layout is taken only as walls, rooms and doors in range', () => {
   const c = cleanLayout({ ...HOME, extra: '<script>' });
-  assert.deepEqual(Object.keys(c), ['walls', 'rooms', 'doors', 'plan']);
+  assert.deepEqual(Object.keys(c), ['walls', 'rooms', 'doors', 'furn', 'plan']);
+  assert.deepEqual(cleanLayout({ ...HOME, furn: undefined }).furn, [], 'saved before furniture');
   assert.equal(c.walls[1].z2, 5, 'to the centimetre');
   assert.equal(c.rooms[0].name, 'Living room');
   const bad = [
@@ -33,8 +36,35 @@ test('a layout is taken only as walls, rooms and doors in range', () => {
     { ...HOME, plan: { scale: 0, x: 0, z: 0, opacity: 1 } },
     { ...HOME, walls: Array.from({ length: 401 }, (_, i) => ({ id: `w${i}x`, x1: 0, z1: 0, x2: 1, z2: 0 })), doors: [] },
     { ...HOME, walls: [{ ...HOME.walls[0], x1: '0' }] },
+    { ...HOME, furn: [{ ...HOME.furn[0], t: 'constructor' }] }, // not in the catalogue
+    { ...HOME, furn: [{ ...HOME.furn[0], r: 1.5 }] },
+    { ...HOME, furn: [{ ...HOME.furn[0], m: 'wall' }] }, // a sofa can't hang on a wall
+    { ...HOME, furn: [{ ...HOME.furn[0], id: 'wa' }] }, // ids are shared with walls
+    { ...HOME, furn: [{ ...HOME.furn[0], z: -1 }] },
   ];
   for (const [i, b] of bad.entries()) assert.equal(cleanLayout(b), null, `case ${i}`);
+});
+
+test('every catalogue piece has a name, a group, parts and mounts', () => {
+  for (const [k, c] of Object.entries(CAT)) {
+    assert.ok(c.name && c.g >= 0 && c.g <= 3 && c.parts.length, k);
+    assert.ok(mountsOf(k).every((m) => ['floor', 'top', 'wall', 'ceiling'].includes(m)), k);
+    for (const p of [...c.parts, ...(c.pw ?? []), ...(c.pc ?? [])]) assert.ok(p.slice(0, 6).every(Number.isFinite), k);
+  }
+});
+
+test('wall pieces back onto the nearest wall and face the room; counter pieces sit on top', () => {
+  const walls = [{ x1: 0, z1: 0, x2: 6, z2: 0 }, { x1: 6, z1: 0, x2: 6, z2: 5 }];
+  const tv = { t: 'wtv', x: 2, z: 0.8, r: 0, m: 'wall' };
+  wallSnap(tv, walls);
+  assert.deepEqual([tv.x, tv.z, tv.r], [2, 0.09, 2]);
+  const ap = { t: 'ap', x: 5.5, z: 3, r: 0, m: 'wall' };
+  wallSnap(ap, walls);
+  assert.deepEqual([ap.x, ap.r], [5.92, 3]);
+  const counter = { t: 'counter', x: 3, z: 1, r: 0, m: 'floor' }, coffee = { t: 'coffee', x: 2.5, z: 1, r: 0, m: 'top' };
+  const on = liftOf(coffee, [counter, coffee]);
+  assert.ok(on >= 0.5 && on < 0.55, 'on the counter top');
+  assert.equal(liftOf({ ...coffee, x: 5 }, [counter, coffee]), 0);
 });
 
 let server, base;

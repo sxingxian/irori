@@ -2,10 +2,14 @@
    three.js is served by the hub itself (public/vendor, pinned and checked by a test) and loaded only here.
    Drawing happens on demand, never in a loop, so an idle editor costs nothing. */
 import * as T from './vendor/three-0.187.0/three.module.js';
+import { CAT, partsOf, liftOf } from './furniture.js';
 
 const TILT = 0.32;    // radians from straight down: enough to see the walls stand up
 const WALL_H = 0.9;   // metres; low, so walls never hide the room behind them
 const WALL_T = 0.12;
+const FURN_Y = WALL_H / 1.2; // catalogue heights are drawn against walls 1.2 tall
+const FINISH = ['wood', 'dark', 'metal', 'white', 'fabric', 'cushion', 'linen', 'throw', 'leaf', 'pot', 'rug', 'top', 'water', 'green', 'screen'];
+const UNIT = { box: new T.BoxGeometry(1, 1, 1), c: new T.CylinderGeometry(0.5, 0.5, 1, 24), s: new T.SphereGeometry(0.5, 18, 12) };
 
 // CSS colours (light-dark included) resolved to what the page actually shows.
 function cssColour(name) {
@@ -38,6 +42,7 @@ export function createScene(canvas, labelBox) {
       line: new T.LineBasicMaterial({ color: C.lamp }),
       dot: new T.MeshBasicMaterial({ color: C.lamp }), hov: new T.MeshBasicMaterial({ color: C.ink, transparent: true, opacity: 0.5 }), cal: new T.MeshBasicMaterial({ color: C.alert }),
     };
+    for (const k of FINISH) M[k] = new T.MeshStandardMaterial({ color: cssColour(`--m-${k}`), roughness: k === 'metal' || k === 'screen' ? 0.35 : 0.8, metalness: k === 'metal' ? 0.35 : 0 });
     scene.clear();
     scene.add(new T.HemisphereLight(0xffffff, 0x444444, dark ? 1.4 : 1.1));
     const sun = new T.DirectionalLight(0xffffff, dark ? 1.1 : 0.9);
@@ -53,6 +58,23 @@ export function createScene(canvas, labelBox) {
   const box = (w, h, d, x, y, z, mat, ry = 0) => { const m = new T.Mesh(new T.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); m.rotation.y = ry; layer.add(m); return m; };
   const dot = (p, mat, r = 0.09) => { const m = new T.Mesh(new T.CylinderGeometry(r, r, 0.02, 20), mat); m.position.set(p.x, 0.06, p.z); layer.add(m); };
   let texture = null, textureFor = null;
+
+  // One piece of furniture from its catalogue parts, on shared unit shapes (nothing to free afterwards).
+  function piece(f, all, selected) {
+    const g = new T.Group();
+    for (const [w, h, d, x, y, z, mat, shape] of partsOf(f)) {
+      const m = new T.Mesh(shape ? UNIT[shape[0]] : UNIT.box, M[mat ?? CAT[f.t].c]);
+      m.scale.set(w, shape === 'cz' ? d : h, shape === 'cz' ? h : d);
+      if (shape === 'cz') m.rotation.x = Math.PI / 2;
+      m.position.set(x, y, z);
+      g.add(m);
+    }
+    g.position.set(f.x, 0.04 + liftOf(f, all) * FURN_Y, f.z);
+    g.rotation.y = -f.r * Math.PI / 2;
+    g.scale.y = FURN_Y;
+    layer.add(g);
+    if (selected) { const b = new T.Box3Helper(new T.Box3().setFromObject(g).expandByScalar(0.03), C.lamp); b.userData.own = true; layer.add(b); }
+  }
 
   function clearLayer() {
     for (const o of layer.children) { o.geometry?.dispose(); if (o.userData.own) o.material.dispose(); }
@@ -84,6 +106,7 @@ export function createScene(canvas, labelBox) {
       }
       seg(from, l, sel === w.id ? M.wallSel : M.wall);
     }
+    for (const f of L.furn) piece(f, L.furn, sel === f.id);
     if (chain && hover) layer.add(new T.Line(new T.BufferGeometry().setFromPoints([new T.Vector3(chain.x, 0.08, chain.z), new T.Vector3(hover.x, 0.08, hover.z)]), M.line));
     if (rect) { const x1 = Math.min(rect.a.x, rect.b.x), z1 = Math.min(rect.a.z, rect.b.z); box(Math.abs(rect.b.x - rect.a.x), 0.05, Math.abs(rect.b.z - rect.a.z), x1 + Math.abs(rect.b.x - rect.a.x) / 2, 0.05, z1 + Math.abs(rect.b.z - rect.a.z) / 2, M.ghost); }
     if (chain) dot(chain, M.dot);
