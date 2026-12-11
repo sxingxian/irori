@@ -3,6 +3,7 @@
 import { showLinks, closeLinkSheet, showAppKeys } from './links.js';
 import { renderShare, presenceHtml, loadPresenceChoices, savePresence, startPresenceSettings } from './presence.js';
 import { contactHtml, loadNotify, saveContact, startNotifySettings } from './notifyset.js';
+import { loadAi, startAiSettings } from './aiset.js';
 import { pushOff, pushOn, pushState } from './push.js';
 import { showHa, startHaSettings } from './hasettings.js';
 import { $, api, esc, pad, toast, wrongPin, MESSAGES, askPin, askNewPin, makePasskey, getPasskey, passkeysWork, setPasskeysHere, passkeysHere, drawPager, showHomeName } from './ui.js';
@@ -198,6 +199,7 @@ function renderSettings() {
   renderMembers();
   if (stab === 'members' || stab === 'notif') loadNotify(refresh);
   if (stab === 'security') { loadAudit(); loadScreens(); }
+  if (stab === 'ai') loadAi(refresh);
   if (stab === 'members' || stab === 'ints') loadPresenceChoices();
   if (stab === 'ints') { showAppKeys(); showHa(refresh); }
   if (stab === 'ints') showLinks({ box: $('#adminLinks'), owner: 'home', members: me.members, onRefused: (r) => r.error === 'admin_required' && refresh() });
@@ -408,6 +410,7 @@ export function startPeople(first, changed) {
   });
 
   startNotifySettings();
+  startAiSettings();
   startHaSettings();
   $('#setUnlock').addEventListener('click', unlock);
   $('#selfUnlock').addEventListener('click', unlockSelf);

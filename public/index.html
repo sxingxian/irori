@@ -210,6 +210,7 @@
     <div class="tabs stabs" role="group" aria-label="Settings sections" id="stabs">
      <button class="pill" type="button" data-st="members">Members</button>
      <button class="pill" type="button" data-st="ints">Integrations</button>
+     <button class="pill" type="button" data-st="ai">AI</button>
      <button class="pill" type="button" data-st="notif">Notifications</button>
      <button class="pill" type="button" data-st="display">Display</button>
      <button class="pill" type="button" data-st="security">Security</button>
@@ -264,6 +265,31 @@
      <div class="tabs" role="group" aria-label="Units" id="wxUnits">
       <button class="pill" type="button" data-u="C">°C</button>
       <button class="pill" type="button" data-u="F">°F</button>
+     </div>
+    </section>
+
+    <section class="gl pad st" data-panel="ai" aria-label="AI">
+     <div class="set2">
+      <div>
+       <h2>AI providers</h2>
+       <p class="meta">Tried in this order. When one fails or can’t be reached, the next one answers. Each uses this home’s own server or key.</p>
+       <div class="pps" id="aiList"></div>
+       <div class="acts"><select class="f" id="aiKind" aria-label="Kind of provider"><option value="local">Local model</option><option value="compat">OpenAI-compatible server</option><option value="anthropic">Anthropic Claude</option><option value="openai">OpenAI</option><option value="gemini">Google Gemini</option></select><button class="pill" type="button" id="aiAdd">Add</button></div>
+      </div>
+      <div>
+       <p class="meta" id="aiNone" hidden>No AI is ready, so irori uses fixed sentences. It can still switch things and answer questions about the house, but not general ones.</p>
+       <div id="aiDetail"></div>
+       <h3>What the AI may see</h3>
+       <div class="pps" id="aiSee"></div>
+       <h3>Use it for</h3>
+       <div class="pps" id="aiUse"></div>
+       <div class="grid2">
+        <div><label class="lbl" for="aiOff">When the internet is down</label><select class="f" id="aiOff"><option value="local">Skip to the local model</option><option value="rules">Fixed sentences only</option></select></div>
+        <div><label class="lbl" for="aiCap">Monthly cloud spend limit, US$</label><input class="f num" id="aiCap" type="number" min="0" max="500" step="1" inputmode="numeric"></div>
+       </div>
+       <p class="meta" id="aiSpend"></p>
+       <div class="acts"><button class="pill solid" type="button" id="aiSave">Save</button></div>
+      </div>
      </div>
     </section>
 
