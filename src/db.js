@@ -242,6 +242,10 @@ const MIGRATIONS = [
      data BLOB NOT NULL,
      at INTEGER NOT NULL
    ) STRICT;`,
+  // Who to call about an upkeep item, their number and a manual or warranty link (https only).
+  `ALTER TABLE upkeep ADD COLUMN who TEXT;
+   ALTER TABLE upkeep ADD COLUMN tel TEXT;
+   ALTER TABLE upkeep ADD COLUMN link TEXT;`,
 ];
 
 export function openDb(file) {

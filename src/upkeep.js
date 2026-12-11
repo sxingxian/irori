@@ -4,6 +4,7 @@
 import { dayOk } from './calendar.js';
 import { notify } from './notify.js';
 import { roomAt } from '../public/route.js';
+import { cleanLink, cleanTel, telUri } from './qr.js';
 
 export const KINDS = ['warranty', 'filter', 'service', 'battery'];
 const MAX = 300;
@@ -36,13 +37,18 @@ function clean(body, rooms) {
   if (every !== null && !(Number.isInteger(every) && every >= 1 && every <= 120)) return { error: 'bad_value' };
   const room = body.room ?? null;
   if (room !== null && !(typeof room === 'string' && ROOM.test(room) && rooms.some((r) => r.id === room))) return { error: 'bad_room' };
-  return { value: { name, kind: body.kind, due: body.due, every, room } };
+  const tel = cleanTel(body.tel), link = cleanLink(body.link), who = typeof body.who === 'string' ? body.who.trim() : body.who ?? '';
+  if (tel === null) return { error: 'bad_tel' };
+  if (link === null) return { error: 'bad_link' };
+  if (typeof who !== 'string' || [...who].length > 40 || BAD_CHARS.test(who)) return { error: 'bad_who' };
+  return { value: { name, kind: body.kind, due: body.due, every, room, who: tel ? who || null : null, tel: tel || null, link: link || null } };
 }
 
 const row = (r, today, rooms) => ({
   id: r.id, name: r.name, kind: r.kind, due: r.due, every: r.every, room: r.room,
   roomName: rooms.find((x) => x.id === r.room)?.name ?? null, left: daysBetween(today, r.due),
   spot: r.x === null ? null : { x: r.x, z: r.z }, where: r.spot ?? '', photo: r.photo_at ?? null,
+  who: r.who ?? '', tel: r.tel ?? '', link: r.link ?? '', host: r.link ? new URL(r.link).hostname.replace(/^www\./, '') : '',
 });
 const SELECT = 'SELECT u.*, p.at AS photo_at FROM upkeep u LEFT JOIN upkeep_photo p ON p.item_id = u.id';
 const metres = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 100 ? Math.round(v * 100) / 100 : null);
@@ -65,8 +71,8 @@ export function createUpkeep(db, { rooms = () => [], today, tell = () => {} }) {
     const c = clean(body, rooms());
     if (c.error) return c;
     if (db.prepare('SELECT COUNT(*) AS n FROM upkeep').get().n >= MAX) return { error: 'too_many' };
-    const { name, kind, due, every, room } = c.value;
-    const id = Number(db.prepare('INSERT INTO upkeep (name, kind, due, every, room, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(name, kind, due, every, room, now).lastInsertRowid);
+    const { name, kind, due, every, room, who, tel, link } = c.value;
+    const id = Number(db.prepare('INSERT INTO upkeep (name, kind, due, every, room, who, tel, link, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(name, kind, due, every, room, who, tel, link, now).lastInsertRowid);
     changed(now);
     return { id, name };
   }
@@ -77,10 +83,10 @@ export function createUpkeep(db, { rooms = () => [], today, tell = () => {} }) {
     if (!old) return { error: 'not_found' };
     const c = clean(body, rooms());
     if (c.error) return c;
-    const { name, kind, due, every, room } = c.value;
+    const { name, kind, due, every, room, who, tel, link } = c.value;
     // A new due day starts its reminders again; a new room takes away a spot that was in the old one.
-    db.prepare(`UPDATE upkeep SET name = ?, kind = ?, due = ?, every = ?, room = ?, reminded = CASE WHEN due = ? THEN reminded END,
-                x = CASE WHEN room IS ? THEN x END, z = CASE WHEN room IS ? THEN z END, spot = CASE WHEN room IS ? THEN spot END WHERE id = ?`).run(name, kind, due, every, room, due, room, room, room, id);
+    db.prepare(`UPDATE upkeep SET name = ?, kind = ?, due = ?, every = ?, room = ?, who = ?, tel = ?, link = ?, reminded = CASE WHEN due = ? THEN reminded END,
+                x = CASE WHEN room IS ? THEN x END, z = CASE WHEN room IS ? THEN z END, spot = CASE WHEN room IS ? THEN spot END WHERE id = ?`).run(name, kind, due, every, room, who, tel, link, due, room, room, room, id);
     changed(now);
     return { id, name };
   }
@@ -174,7 +180,14 @@ export function createUpkeep(db, { rooms = () => [], today, tell = () => {} }) {
   }
   const photo = (profile, id) => (canSee(profile) && Number.isSafeInteger(id) ? db.prepare('SELECT data FROM upkeep_photo WHERE item_id = ?').get(id)?.data ?? null : null);
 
-  return { list, add, update, remove, done, remind, needs, count, one, setSpot, setPhoto, removePhoto, photo };
+  // What a code stands for: tel: for the number, the link itself. null when the item has none.
+  function qrText(profile, id, what) {
+    if (!canSee(profile) || !Number.isSafeInteger(id)) return null;
+    const r = db.prepare('SELECT tel, link FROM upkeep WHERE id = ?').get(id);
+    return what === 'tel' && r?.tel ? telUri(r.tel) : what === 'link' && r?.link ? r.link : null;
+  }
+
+  return { list, add, update, remove, done, remind, needs, count, one, setSpot, setPhoto, removePhoto, photo, qrText };
 }
 
 function addDays(day, n) {

@@ -9,6 +9,7 @@ import { createPresence } from './presence.js';
 import { createDisplay, decodeJpeg, PHOTO_MAX } from './display.js';
 import { createLayout } from './layout.js';
 import { createUpkeep } from './upkeep.js';
+import { qrSvg } from './qr.js';
 import { homeClock } from './oauthdevice.js';
 import { markRead, noticesFor, notify, onNotice, rules, saveRules, unreadFor } from './notify.js';
 import { createServer } from 'node:http';
@@ -409,7 +410,7 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
     }
 
     // Upkeep: everyone but guests sees it; admins and adults change it (src/upkeep.js). Changes are logged.
-    const upMatch = path.match(/^\/api\/upkeep(?:\/(\d{1,12})(\/done|\/spot|\/photo)?)?$/);
+    const upMatch = path.match(/^\/api\/upkeep(?:\/(\d{1,12})(\/done|\/spot|\/photo|\/qr\/tel|\/qr\/link)?)?$/);
     if (upMatch) {
       const UP_STATUS = { not_allowed: 403, not_found: 404, too_many: 409, needs_day: 422 };
       const sub = upMatch[2];
@@ -419,6 +420,11 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       if (!id && req.method === 'POST') { const r = upkeep.add(who.profile, await readJson(req)); if (!r.error) audit(db, actor, `Added “${r.name}” to Upkeep`); return upReply(r, 201); }
       if (id && !sub && req.method === 'GET') return upReply(upkeep.one(who.profile, id));
       if (sub === '/spot' && req.method === 'PUT') { const r = upkeep.setSpot(who.profile, id, await readJson(req)); if (!r.error) audit(db, actor, `${r.item.spot ? 'Placed' : 'Took the spot off'} “${r.item.name}” on the map`); return upReply(r); }
+      if (sub?.startsWith('/qr/') && req.method === 'GET') {
+        const text = upkeep.qrText(who.profile, id, sub.slice(4));
+        if (!text) return send(res, 404, { error: 'not_found' });
+        return send(res, 200, qrSvg(text), { 'content-type': 'image/svg+xml', 'cache-control': 'private, no-cache' });
+      }
       if (sub === '/photo' && req.method === 'GET') {
         const data = upkeep.photo(who.profile, id);
         if (!data) return send(res, 404, { error: 'not_found' });

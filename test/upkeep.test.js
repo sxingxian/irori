@@ -121,6 +121,23 @@ test('a spot inside a drawn room sets the room; a photo is one per item; childre
   assert.equal(db.prepare('SELECT COUNT(*) AS n FROM upkeep_photo').get().n, 0, 'the photo goes with it');
 });
 
+test('who to call, a phone number and a link are checked; codes come only from what’s saved', () => {
+  const { up, sam, guest } = setup();
+  assert.equal(up.add(sam, { ...filter, tel: 'call me' }).error, 'bad_tel');
+  assert.equal(up.add(sam, { ...filter, link: 'http://example.com' }).error, 'bad_link');
+  assert.equal(up.add(sam, { ...filter, who: 'x'.repeat(41), tel: '61234567' }).error, 'bad_who');
+  const id = up.add(sam, { ...filter, who: 'Aircon contractor', tel: '+65 6123 4567', link: 'www.example.com/warranty' }).id;
+  const x = up.one(sam, id).item;
+  assert.deepEqual([x.who, x.tel, x.link, x.host], ['Aircon contractor', '+65 6123 4567', 'https://www.example.com/warranty', 'example.com']);
+  assert.equal(up.qrText(sam, id, 'tel'), 'tel:+6561234567');
+  assert.equal(up.qrText(sam, id, 'link'), 'https://www.example.com/warranty');
+  assert.equal(up.qrText(guest, id, 'tel'), null);
+  up.update(sam, id, { ...filter, who: 'Nobody' });
+  const y = up.one(sam, id).item;
+  assert.deepEqual([y.who, y.tel, y.link], ['', '', ''], 'no number, no one to call');
+  assert.equal(up.qrText(sam, id, 'link'), null);
+});
+
 test('a page past the end shows the last; soon counts what’s due within 30 days', () => {
   const { up, sam, told } = setup();
   for (let i = 1; i <= 10; i++) up.add(sam, { ...filter, name: `Filter ${i}`, due: `2027-01-${String(i).padStart(2, '0')}` });
