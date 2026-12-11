@@ -209,6 +209,16 @@ const MIGRATIONS = [
    CREATE TABLE photo (id INTEGER PRIMARY KEY CHECK (id = 1), data BLOB NOT NULL, at INTEGER NOT NULL);`,
   // 21: the floor plan picture traced in the layout editor (the layout itself is a setting).
   `CREATE TABLE plan_image (id INTEGER PRIMARY KEY CHECK (id = 1), data BLOB NOT NULL, at INTEGER NOT NULL);`,
+  // 22: movement, kept 24 hours, for members who share where they are. Rooms as Home Assistant area ids;
+  // null with home = 0 is away, null with home = 1 is home in no known room.
+  `CREATE TABLE moves (
+     id INTEGER PRIMARY KEY,
+     member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+     from_area TEXT, from_home INTEGER NOT NULL CHECK (from_home IN (0, 1)),
+     to_area TEXT, to_home INTEGER NOT NULL CHECK (to_home IN (0, 1)),
+     at INTEGER NOT NULL
+   ) STRICT;
+   CREATE INDEX moves_at ON moves(at);`,
 ];
 
 export function openDb(file) {

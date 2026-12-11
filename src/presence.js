@@ -1,11 +1,14 @@
 // Who is home, and in which room, from Home Assistant. An admin links each member to their Home Assistant
 // person, and optionally to a sensor whose state is the room they're in (a Bluetooth room tracker such
-// as Bermuda). Each member can stop sharing. Nothing is stored here but the links: where someone is
-// comes live from Home Assistant and is never written down.
+// as Bermuda). Each member can stop sharing. Where someone is comes live from Home Assistant; only their
+// room changes are written down, for members who share, and only for 24 hours (the plan, item 14).
 import { getSetting, setSetting } from './db.js';
 
 const ENTITY = /^[a-z_]{1,40}\.[a-z0-9_]{1,200}$/;
 const ARRIVED_MS = 60_000; // a screen switches only to someone who has just come into its room
+const KEEP_MS = 24 * 3600_000;
+const AWAY = '\0away', HOME = '\0home'; // never an area id
+const spot = (x) => (!x.home ? AWAY : x.areaId ?? HOME);
 
 // Who sees what (decided 2026-12-10): admins and adults see rooms; the Household screen and children
 // see only who is home; guests see nothing.
@@ -45,15 +48,35 @@ export function createPresence(db, ha, now = () => Date.now()) {
   function changed(id) {
     if (!id.startsWith('person.') && !id.startsWith('sensor.')) return false;
     const area = kioskArea();
+    // While Home Assistant is (re)loading its states, people seem to vanish and come back: no moves then.
+    const settled = (ha.status?.().state ?? 'connected') === 'connected';
+    if (!settled) before.clear();
     let any = false;
     for (const x of where()) {
-      if (x.m.ha_person !== id && x.m.ha_room_sensor !== id) continue;
+      if (x.m.ha_person !== id && x.m.ha_room_sensor !== id) { if (settled && !before.has(x.m.id)) before.set(x.m.id, spot(x)); continue; } // any change seeds where the others are
       any = true;
-      const wasIn = before.get(x.m.id) === area;
-      before.set(x.m.id, x.areaId);
+      const was = before.get(x.m.id), is = spot(x), wasIn = was === area;
+      if (settled) before.set(x.m.id, is);
+      // A move, once we know where they were (not the first look after the hub starts).
+      if (was !== undefined && was !== is && x.m.share_presence) {
+        const part = (s) => [s === AWAY || s === HOME ? null : s, s === AWAY ? 0 : 1];
+        db.prepare('DELETE FROM moves WHERE at < ?').run(now() - KEEP_MS);
+        db.prepare('INSERT INTO moves (member_id, from_area, from_home, to_area, to_home, at) VALUES (?, ?, ?, ?, ?, ?)').run(x.m.id, ...part(was), ...part(is), now());
+      }
       if (area && x.areaId === area && !wasIn && x.m.share_presence) arrived.set(x.m.id, now());
     }
     return any;
+  }
+
+  // The last 24 hours of moves, newest first, for those who see rooms. Members who stopped sharing are left
+  // out (their moves were deleted when they stopped). Room names are today's, from Home Assistant.
+  function moves(role, since = 0) {
+    if (presenceView(role) !== 'rooms') return null;
+    db.prepare('DELETE FROM moves WHERE at < ?').run(now() - KEEP_MS); // nothing older than a day stays on disk
+    const areas = ha.areas(), name = (a, home) => (a ? areas.get(a) ?? null : home ? 'Home' : null);
+    return db.prepare(`SELECT v.id, v.member_id, m.name, v.from_area, v.from_home, v.to_area, v.to_home, v.at FROM moves v JOIN members m ON m.id = v.member_id
+      WHERE m.share_presence = 1 AND v.at >= ? AND v.id > ? ORDER BY v.id DESC LIMIT 200`).all(now() - KEEP_MS, since)
+      .map((v) => ({ id: v.id, member: v.member_id, name: v.name, fromArea: v.from_area, toArea: v.to_area, from: name(v.from_area, v.from_home), to: name(v.to_area, v.to_home), home: !!v.to_home, wasHome: !!v.from_home, at: v.at }));
   }
 
   // The kiosk on Household asks whom to show: the one sharing member who just came into its room, alone.
@@ -94,7 +117,11 @@ export function createPresence(db, ha, now = () => Date.now()) {
     return null;
   }
 
-  const share = (memberId, on) => { db.prepare('UPDATE members SET share_presence = ? WHERE id = ?').run(on ? 1 : 0, memberId); arrived.delete(memberId); };
+  const share = (memberId, on) => {
+    db.prepare('UPDATE members SET share_presence = ? WHERE id = ?').run(on ? 1 : 0, memberId);
+    if (!on) db.prepare('DELETE FROM moves WHERE member_id = ?').run(memberId); // stopping sharing forgets where they went
+    arrived.delete(memberId);
+  };
 
-  return { people, changed, nearby, choices, link, setKioskArea, share };
+  return { people, moves, changed, nearby, choices, link, setKioskArea, share };
 }

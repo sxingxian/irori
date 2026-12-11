@@ -8,6 +8,7 @@ const WALL_H = 0.9;   // metres; low, so walls never hide the room behind them
 const WALL_T = 0.12;
 const FURN_Y = WALL_H / 1.2; // catalogue heights are drawn against walls 1.2 tall
 const FINISH = ['wood', 'dark', 'metal', 'white', 'fabric', 'cushion', 'linen', 'throw', 'leaf', 'pot', 'rug', 'top', 'water', 'green', 'screen'];
+const STEP = new T.CircleGeometry(0.5, 14), STEP_MS = 170, SHOW_MS = 4000, FADE_MS = 2000;
 const UNIT = { box: new T.BoxGeometry(1, 1, 1), c: new T.CylinderGeometry(0.5, 0.5, 1, 24), s: new T.SphereGeometry(0.5, 18, 12) };
 
 // CSS colours (light-dark included) resolved to what the page actually shows.
@@ -54,9 +55,9 @@ export function createScene(canvas, labelBox = null, { grid = true, wallOpacity 
       g.material.transparent = true; g.material.opacity = 0.18;
       scene.add(g);
     }
-    scene.add(layer);
+    scene.add(layer, walks);
   }
-  const layer = new T.Group();
+  const layer = new T.Group(), walks = new T.Group(); // walks: footsteps, kept across redraws
   const box = (w, h, d, x, y, z, mat, ry = 0) => { const m = new T.Mesh(new T.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); m.rotation.y = ry; layer.add(m); return m; };
   const dot = (p, mat, r = 0.09) => { const m = new T.Mesh(new T.CylinderGeometry(r, r, 0.02, 20), mat); m.position.set(p.x, 0.06, p.z); layer.add(m); };
   let texture = null, textureFor = null;
@@ -84,7 +85,7 @@ export function createScene(canvas, labelBox = null, { grid = true, wallOpacity 
   }
 
   // Everything the editor shows, rebuilt whole: plans are small, and this keeps state in one place (the layout).
-  function draw(L, { sel = null, image = null, imgSize = null, chain = null, hover = null, rect = null, cal = [], tool = '', lit = null } = {}) {
+  function draw(L, { sel = null, image = null, imgSize = null, chain = null, hover = null, rect = null, cal = [], tool = '', lit = null, names = true } = {}) {
     clearLayer();
     if (image && L.plan && imgSize) {
       if (textureFor !== image) { texture?.dispose(); texture = new T.TextureLoader().load(`/api/layout/image?v=${Number(image)}`, () => render()); texture.colorSpace = T.SRGBColorSpace; textureFor = image; }
@@ -114,26 +115,63 @@ export function createScene(canvas, labelBox = null, { grid = true, wallOpacity 
     if (chain) dot(chain, M.dot);
     if (hover && (tool === 'walls' || tool === 'rooms')) dot(hover, M.hov, 0.07);
     for (const c of cal) dot(c, M.cal, 0.12);
-    labels(L, chain, hover);
+    labels(L, chain, hover, names);
     render();
   }
 
   // Room names and the length being drawn, as page text placed over the canvas (crisp, and read by screen readers).
   let lastLabels = [];
-  function labels(L, chain, hover) {
-    lastLabels = L.rooms.map((r) => ({ x: (r.x1 + r.x2) / 2, z: (r.z1 + r.z2) / 2, text: r.name, cls: 'rl' }));
+  function labels(L, chain, hover, names) {
+    lastLabels = (names ? L.rooms : []).map((r) => ({ x: (r.x1 + r.x2) / 2, z: (r.z1 + r.z2) / 2, text: r.name, cls: 'rl' }));
     if (chain && hover) lastLabels.push({ x: (chain.x + hover.x) / 2, z: (chain.z + hover.z) / 2, text: `${(Math.round(Math.hypot(hover.x - chain.x, hover.z - chain.z) * 100) / 100).toLocaleString()} m`, cls: 'll' });
   }
   function placeLabels() {
     if (!labelBox) return;
     const w = canvas.clientWidth, h = canvas.clientHeight;
-    labelBox.replaceChildren(...lastLabels.map((l) => {
+    labelBox.replaceChildren(...[...lastLabels, ...trails.map((t) => ({ x: t.end.x, z: t.end.z, text: t.name, cls: 'tag', o: t.tagOpacity }))].map((l) => {
       const v = new T.Vector3(l.x, 0.1, l.z).project(camera), el = document.createElement('span');
       el.className = l.cls;
       el.textContent = l.text;
       el.style.setProperty('translate', `${((v.x + 1) / 2) * w}px ${((1 - v.y) / 2) * h}px`);
+      if (l.o !== undefined) el.style.setProperty('opacity', l.o);
       return el;
     }));
+  }
+
+  // Footsteps along a path, left and right in turn, appearing one by one, then fading, with a name tag at the end.
+  // With reduced motion they appear all at once and go all at once.
+  const trails = [];
+  function walk(pts, name, still = false) {
+    const steps = [];
+    let side = 1;
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i], l = Math.hypot(b.x - a.x, b.z - a.z), ux = (b.x - a.x) / l, uz = (b.z - a.z) / l;
+      for (let d = steps.length ? 0.15 : 0.3; d < l - 0.15; d += 0.3) {
+        const m = new T.Mesh(STEP, new T.MeshBasicMaterial({ color: C.ink, transparent: true, opacity: 0, depthWrite: false }));
+        m.rotation.order = 'YXZ'; m.rotation.set(-Math.PI / 2, Math.atan2(-ux, -uz), 0);
+        m.scale.set(0.09, 0.16, 1);
+        m.position.set(a.x + ux * d - uz * 0.07 * side, 0.06, a.z + uz * d + ux * 0.07 * side);
+        side = -side;
+        steps.push(m);
+        walks.add(m);
+      }
+    }
+    trails.push({ steps, name, end: pts.at(-1), t0: performance.now(), still, tagOpacity: 0 });
+  }
+  // Moves the footsteps on; false once none are left.
+  function tick(now = performance.now()) {
+    for (const t of [...trails]) {
+      const age = now - t.t0, gap = t.still ? 0 : STEP_MS, last = (t.steps.length - 1) * gap;
+      const fade = (born) => (t.still ? (age < SHOW_MS + FADE_MS ? 1 : 0) : Math.max(0, Math.min(1, (age - born) / 120, 1 - (age - born - SHOW_MS) / FADE_MS)));
+      t.steps.forEach((m, i) => { m.material.opacity = 0.75 * fade(i * gap); });
+      t.tagOpacity = age < last ? Math.min(1, age / 120) : fade(last); // the name waits where they're going, from the first step
+      if (age > last + SHOW_MS + FADE_MS) {
+        for (const m of t.steps) { m.material.dispose(); walks.remove(m); }
+        trails.splice(trails.indexOf(t), 1);
+      }
+    }
+    render();
+    return trails.length > 0;
   }
 
   function aim() {
@@ -196,5 +234,5 @@ export function createScene(canvas, labelBox = null, { grid = true, wallOpacity 
   // Where a floor point shows on the screen: lets the browser checks tap a spot on the plan.
   canvas.toScreen = (x, z) => { aim(); camera.updateMatrixWorld(); const v = new T.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height]; };
 
-  return { draw, world, zoom, pan, orbit, fit, resize, recolour, dispose, view };
+  return { draw, walk, tick, world, zoom, pan, orbit, fit, resize, recolour, dispose, view };
 }
