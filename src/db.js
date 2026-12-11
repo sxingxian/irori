@@ -246,6 +246,13 @@ const MIGRATIONS = [
   `ALTER TABLE upkeep ADD COLUMN who TEXT;
    ALTER TABLE upkeep ADD COLUMN tel TEXT;
    ALTER TABLE upkeep ADD COLUMN link TEXT;`,
+  // Receipts: photos kept as sealed files in the receipts folder, outside the database and the web root.
+  `CREATE TABLE upkeep_receipts (
+     id TEXT PRIMARY KEY CHECK (length(id) = 32),
+     item_id INTEGER NOT NULL REFERENCES upkeep(id) ON DELETE CASCADE,
+     added INTEGER NOT NULL
+   ) STRICT;
+   CREATE INDEX upkeep_receipts_item ON upkeep_receipts(item_id);`,
 ];
 
 export function openDb(file) {

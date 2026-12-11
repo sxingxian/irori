@@ -11,8 +11,8 @@ const pick = (v, list, fallback) => (list.includes(v) ? v : fallback);
 
 // JPEG only, as the screen's canvas makes it. Every APPn segment but JFIF (APP0) and every comment is dropped,
 // so camera, location and editing data never reach the hub's disk. Anything that doesn't parse is refused.
-export function cleanJpeg(buf) {
-  if (!Buffer.isBuffer(buf) || buf.length < 4 || buf.length > PHOTO_MAX || buf[0] !== 0xff || buf[1] !== 0xd8) return null;
+export function cleanJpeg(buf, max = PHOTO_MAX) {
+  if (!Buffer.isBuffer(buf) || buf.length < 4 || buf.length > max || buf[0] !== 0xff || buf[1] !== 0xd8) return null;
   const out = [buf.subarray(0, 2)];
   let i = 2;
   while (i + 4 <= buf.length) {
@@ -29,9 +29,9 @@ export function cleanJpeg(buf) {
 }
 
 // A photo sent as base64 JSON, checked and cleaned. Null when it isn't one we keep.
-export function decodeJpeg(base64) {
-  if (typeof base64 !== 'string' || base64.length > Math.ceil(PHOTO_MAX / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) return null;
-  return cleanJpeg(Buffer.from(base64, 'base64'));
+export function decodeJpeg(base64, max = PHOTO_MAX) {
+  if (typeof base64 !== 'string' || base64.length > Math.ceil(max / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) return null;
+  return cleanJpeg(Buffer.from(base64, 'base64'), max);
 }
 
 export function createDisplay(db) {

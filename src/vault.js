@@ -77,6 +77,20 @@ export function createVault(db, key) {
       return row ? { saved: true, last4: row.last4, updatedAt: row.updated_at } : { saved: false };
     },
     remove(name) { db.prepare('DELETE FROM secrets WHERE name = ?').run(name); },
+    // Files kept on disk (receipts), sealed the same way, with their own name bound in.
+    seal(name, data) {
+      locked();
+      const iv = randomBytes(12), cipher = createCipheriv('aes-256-gcm', key, iv);
+      cipher.setAAD(Buffer.from(name));
+      return Buffer.concat([iv, cipher.update(data), cipher.final(), cipher.getAuthTag()]);
+    },
+    open(name, sealed) {
+      locked();
+      const decipher = createDecipheriv('aes-256-gcm', key, sealed.subarray(0, 12));
+      decipher.setAAD(Buffer.from(name));
+      decipher.setAuthTag(sealed.subarray(-16));
+      return Buffer.concat([decipher.update(sealed.subarray(12, -16)), decipher.final()]);
+    },
     recoveryKey() { locked(); return toRecovery(key); },
   };
 }

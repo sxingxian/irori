@@ -54,7 +54,7 @@ const SELECT = 'SELECT u.*, p.at AS photo_at FROM upkeep u LEFT JOIN upkeep_phot
 const metres = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 100 ? Math.round(v * 100) / 100 : null);
 
 // rooms(): the drawn rooms [{id, name}], for the room each item is in. today(): the home's day now.
-export function createUpkeep(db, { rooms = () => [], today, tell = () => {} }) {
+export function createUpkeep(db, { rooms = () => [], today, tell = () => {}, receipts = null }) {
   const get = (id) => (Number.isSafeInteger(id) ? db.prepare('SELECT * FROM upkeep WHERE id = ?').get(id) : undefined);
 
   function list(profile, page = 0) {
@@ -95,6 +95,7 @@ export function createUpkeep(db, { rooms = () => [], today, tell = () => {} }) {
     if (!canChange(profile)) return { error: 'not_allowed' };
     const old = get(id);
     if (!old) return { error: 'not_found' };
+    receipts?.removeAll(id);
     db.prepare('DELETE FROM upkeep WHERE id = ?').run(id);
     tell();
     return { id, name: old.name };
@@ -142,7 +143,9 @@ export function createUpkeep(db, { rooms = () => [], today, tell = () => {} }) {
   function one(profile, id) {
     if (!canSee(profile)) return { error: 'not_allowed' };
     const r = Number.isSafeInteger(id) && db.prepare(`${SELECT} WHERE u.id = ?`).get(id);
-    return r ? { item: row(r, today(), rooms()), canChange: canChange(profile) } : { error: 'not_found' };
+    if (!r) return { error: 'not_found' };
+    const can = canChange(profile); // receipts are for admins and adults only
+    return { item: { ...row(r, today(), rooms()), receipts: can && receipts ? receipts.list(id) : null }, canChange: can };
   }
 
   // Its spot: inside a drawn room, which becomes the room it's in. null takes the spot away.
@@ -187,7 +190,22 @@ export function createUpkeep(db, { rooms = () => [], today, tell = () => {} }) {
     return what === 'tel' && r?.tel ? telUri(r.tel) : what === 'link' && r?.link ? r.link : null;
   }
 
-  return { list, add, update, remove, done, remind, needs, count, one, setSpot, setPhoto, removePhoto, photo, qrText };
+  // Receipts, through the item: only admins and adults add, see or remove them.
+  function addReceipt(profile, id, jpeg) {
+    if (!canChange(profile)) return { error: 'not_allowed' };
+    if (!get(id)) return { error: 'not_found' };
+    const r = receipts ? receipts.add(id, jpeg) : { error: 'no_storage' };
+    return r.error ? r : (tell(), one(profile, id));
+  }
+  const receipt = (profile, id, rid) => (canChange(profile) && get(id) && receipts ? receipts.read(id, rid) : null);
+  function removeReceipt(profile, id, rid) {
+    if (!canChange(profile)) return { error: 'not_allowed' };
+    if (!get(id) || !receipts) return { error: 'not_found' };
+    const r = receipts.remove(id, rid);
+    return r.error ? r : (tell(), one(profile, id));
+  }
+
+  return { list, add, update, remove, done, remind, needs, count, one, setSpot, setPhoto, removePhoto, photo, qrText, addReceipt, receipt, removeReceipt };
 }
 
 function addDays(day, n) {
