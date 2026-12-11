@@ -458,3 +458,15 @@ body.editing .app{visibility:hidden}
 .pick{font:inherit;color:inherit;text-align:left;background:none;border:0;padding:0;cursor:pointer;flex:1;min-width:0}
 .r.sel{box-shadow:inset 0 0 0 1.5px var(--ink)}
 #aiKind{width:auto;flex:1;min-width:0}
+
+/* Ask irori */
+.askb{position:fixed;right:22px;bottom:22px;z-index:20;display:flex;align-items:center;gap:10px;min-height:52px;padding:0 20px 0 16px;border-radius:99px;font-size:15px;font-weight:500;color:var(--ink)}
+.askb svg{width:20px;height:20px}
+body:has(.ov:not([hidden])) .askb,body.editing .askb,[data-who=guest] .askb{display:none}
+.ask{display:flex;gap:8px;margin-top:16px}.ask .f{flex:1;margin:0}
+.talk{display:grid;gap:12px;margin-top:12px;max-height:50vh;overflow:auto}
+.talk:empty{display:none}
+.talk .q{justify-self:end;max-width:85%;padding:10px 14px;border-radius:18px 18px 4px 18px;background:var(--step2)}
+.talk .a{max-width:90%;font-size:17px;line-height:1.4}
+.talk .a small{display:block;margin-top:4px;font-size:12px;color:var(--mute)}
+@media (max-width:760px){.askb{bottom:calc(max(10px,env(safe-area-inset-bottom)) + 78px);right:14px;min-height:46px}}

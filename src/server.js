@@ -13,6 +13,7 @@ import { qrSvg } from './qr.js';
 import { createReceipts, RECEIPT_MAX } from './receipts.js';
 import { createCameras, mayAsk, canView } from './cameras.js';
 import { createAi } from './ai.js';
+import { createAsk } from './ask.js';
 import { homeClock } from './oauthdevice.js';
 import { markRead, noticesFor, notify, onNotice, rules, saveRules, unreadFor } from './notify.js';
 import { createServer } from 'node:http';
@@ -158,8 +159,10 @@ export function createHub({ db, weather, vault, ai, links = createLinks(db, vaul
   ha ??= createHomeAssistant(db, vault);
   ha.start();
   const adder = createAddDevice(ha);
-  ai ??= createAi(db, vault);
   const presence = createPresence(db, ha);
+  ai ??= createAi(db, vault);
+  const asker = createAsk({ ha, ai, presence });
+  const askTimes = new Map(); // session -> recent ask times, to keep one screen from running up the AI bill
   const display = createDisplay(db);
   const layout = createLayout(db);
   const liveFns = new Set(); // open screens, told by name when something they show changes (people, display)
@@ -538,6 +541,24 @@ export function createHub({ db, weather, vault, ai, links = createLinks(db, vaul
         return camErr(r);
       }
       return send(res, 404, { error: 'not_found' });
+    }
+
+    // The Ask box: fixed answers about the house first, with this person's rights; the AI only talks.
+    if (route === 'POST /api/ask') {
+      const t = Date.now(), recent = (askTimes.get(session.token_hash) ?? []).filter((x) => t - x < 60_000);
+      if (recent.length >= 20) return send(res, 429, { error: 'too_many' });
+      askTimes.set(session.token_hash, [...recent, t]);
+      if (askTimes.size > 500) askTimes.delete(askTimes.keys().next().value);
+      const r = await asker.answer(who.profile, (await readJson(req)).text);
+      if (r.error) return send(res, r.error === 'not_allowed' ? 403 : 422, { error: r.error });
+      if (r.act) {
+        for (const d of r.act.ids) {
+          const p = plan(d, r.act.do);
+          try { await ha.call(p.domain, p.service, p.data, [d.id]); } catch { return send(res, 200, { say: 'Home Assistant didn’t take that. Try again in a moment.', by: 'rules' }); }
+          if (d.kind === 'lock' || (d.kind === 'cover' && d.bigDoor)) audit(db, who.profile.name ?? 'Household', `${{ lock: 'Locked', close: 'Closed', open: 'Opened' }[r.act.do] ?? r.act.do} ${d.name} by asking`);
+        }
+      }
+      return send(res, 200, { say: r.say, by: r.by });
     }
 
     // Notices for whoever is using this screen. The live stream only says "something changed";
