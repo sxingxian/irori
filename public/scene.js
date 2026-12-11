@@ -1,0 +1,166 @@
+/* The layout editor's 3D view: the plan as a lit floor with low walls, seen from above at a slight tilt.
+   three.js is served by the hub itself (public/vendor, pinned and checked by a test) and loaded only here.
+   Drawing happens on demand, never in a loop, so an idle editor costs nothing. */
+import * as T from './vendor/three-0.187.0/three.module.js';
+
+const TILT = 0.32;    // radians from straight down: enough to see the walls stand up
+const WALL_H = 0.9;   // metres; low, so walls never hide the room behind them
+const WALL_T = 0.12;
+
+// CSS colours (light-dark included) resolved to what the page actually shows.
+function cssColour(name) {
+  const probe = document.createElement('i');
+  probe.style.setProperty('color', `var(${name})`);
+  probe.hidden = true;
+  document.body.append(probe);
+  const c = getComputedStyle(probe).color;
+  probe.remove();
+  return new T.Color().setStyle(c.replace(/ \/ [\d.]+\)/, ')'), T.SRGBColorSpace);
+}
+
+export function createScene(canvas, labelBox) {
+  let renderer;
+  try { renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: true }); } catch { return null; }
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera(24, 1, 0.1, 600);
+  const view = { x: 5, z: 4, h: 18 };
+  let C, M;
+  function colours() {
+    C = { ink: cssColour('--ink'), mute: cssColour('--mute'), lamp: cssColour('--lamp'), alert: cssColour('--alert'), floor: cssColour('--solid'), bg: cssColour('--bg') };
+    const dark = C.ink.getHSL({}).l > 0.5;
+    M = {
+      floor: new T.MeshStandardMaterial({ color: C.floor, roughness: 0.95 }),
+      floorSel: new T.MeshStandardMaterial({ color: C.floor.clone().lerp(C.lamp, 0.35), roughness: 0.95 }),
+      wall: new T.MeshStandardMaterial({ color: C.ink, roughness: 0.7, transparent: true, opacity: 0.55, depthWrite: false }),
+      wallSel: new T.MeshStandardMaterial({ color: C.lamp, roughness: 0.6 }),
+      door: new T.MeshStandardMaterial({ color: C.lamp, roughness: 0.5 }),
+      ghost: new T.MeshBasicMaterial({ color: C.lamp, transparent: true, opacity: 0.22, depthWrite: false }),
+      line: new T.LineBasicMaterial({ color: C.lamp }),
+      dot: new T.MeshBasicMaterial({ color: C.lamp }), hov: new T.MeshBasicMaterial({ color: C.ink, transparent: true, opacity: 0.5 }), cal: new T.MeshBasicMaterial({ color: C.alert }),
+    };
+    scene.clear();
+    scene.add(new T.HemisphereLight(0xffffff, 0x444444, dark ? 1.4 : 1.1));
+    const sun = new T.DirectionalLight(0xffffff, dark ? 1.1 : 0.9);
+    sun.position.set(-8, 20, -6);
+    scene.add(sun);
+    const grid = new T.GridHelper(200, 200, C.mute, C.mute);
+    grid.position.set(50, -0.01, 50);
+    grid.material.transparent = true; grid.material.opacity = 0.18;
+    scene.add(grid);
+    scene.add(layer);
+  }
+  const layer = new T.Group();
+  const box = (w, h, d, x, y, z, mat, ry = 0) => { const m = new T.Mesh(new T.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); m.rotation.y = ry; layer.add(m); return m; };
+  const dot = (p, mat, r = 0.09) => { const m = new T.Mesh(new T.CylinderGeometry(r, r, 0.02, 20), mat); m.position.set(p.x, 0.06, p.z); layer.add(m); };
+  let texture = null, textureFor = null;
+
+  function clearLayer() {
+    for (const o of layer.children) { o.geometry?.dispose(); if (o.userData.own) o.material.dispose(); }
+    layer.clear();
+  }
+
+  // Everything the editor shows, rebuilt whole: plans are small, and this keeps state in one place (the layout).
+  function draw(L, { sel = null, image = null, imgSize = null, chain = null, hover = null, rect = null, cal = [], tool = '' } = {}) {
+    clearLayer();
+    if (image && L.plan && imgSize) {
+      if (textureFor !== image) { texture?.dispose(); texture = new T.TextureLoader().load(`/api/layout/image?v=${Number(image)}`, () => render()); texture.colorSpace = T.SRGBColorSpace; textureFor = image; }
+      const w = imgSize[0] * L.plan.scale, d = imgSize[1] * L.plan.scale;
+      const pic = new T.Mesh(new T.PlaneGeometry(w, d), new T.MeshBasicMaterial({ map: texture, transparent: true, opacity: L.plan.opacity, depthWrite: false }));
+      pic.userData.own = true;
+      pic.rotation.x = -Math.PI / 2;
+      pic.position.set(L.plan.x + w / 2, 0.005, L.plan.z + d / 2);
+      layer.add(pic);
+    }
+    for (const r of L.rooms) box(r.x2 - r.x1 - 0.02, 0.04, r.z2 - r.z1 - 0.02, (r.x1 + r.x2) / 2, 0.02, (r.z1 + r.z2) / 2, sel === r.id ? M.floorSel : M.floor);
+    for (const w of L.walls) {
+      const l = Math.hypot(w.x2 - w.x1, w.z2 - w.z1), ux = (w.x2 - w.x1) / l, uz = (w.z2 - w.z1) / l, ry = -Math.atan2(uz, ux);
+      const seg = (a, b, mat, h = WALL_H) => { if (b - a > 0.01) box(b - a + (mat === M.door ? 0 : WALL_T), h, mat === M.door ? 0.04 : WALL_T, w.x1 + ux * (a + b) / 2, h / 2, w.z1 + uz * (a + b) / 2, mat, ry); };
+      let from = 0;
+      for (const d of L.doors.filter((x) => x.wall === w.id).sort((a, b) => a.t - b.t)) {
+        const c = d.t * l, a = Math.max(0, c - d.w / 2), b = Math.min(l, c + d.w / 2);
+        seg(from, a, sel === w.id ? M.wallSel : M.wall);
+        seg(a, b, sel === d.id ? M.wallSel : M.door, 0.06); // the opening, a lamp-coloured threshold
+        from = b;
+      }
+      seg(from, l, sel === w.id ? M.wallSel : M.wall);
+    }
+    if (chain && hover) layer.add(new T.Line(new T.BufferGeometry().setFromPoints([new T.Vector3(chain.x, 0.08, chain.z), new T.Vector3(hover.x, 0.08, hover.z)]), M.line));
+    if (rect) { const x1 = Math.min(rect.a.x, rect.b.x), z1 = Math.min(rect.a.z, rect.b.z); box(Math.abs(rect.b.x - rect.a.x), 0.05, Math.abs(rect.b.z - rect.a.z), x1 + Math.abs(rect.b.x - rect.a.x) / 2, 0.05, z1 + Math.abs(rect.b.z - rect.a.z) / 2, M.ghost); }
+    if (chain) dot(chain, M.dot);
+    if (hover && (tool === 'walls' || tool === 'rooms')) dot(hover, M.hov, 0.07);
+    for (const c of cal) dot(c, M.cal, 0.12);
+    labels(L, chain, hover);
+    render();
+  }
+
+  // Room names and the length being drawn, as page text placed over the canvas (crisp, and read by screen readers).
+  let lastLabels = [];
+  function labels(L, chain, hover) {
+    lastLabels = L.rooms.map((r) => ({ x: (r.x1 + r.x2) / 2, z: (r.z1 + r.z2) / 2, text: r.name, cls: 'rl' }));
+    if (chain && hover) lastLabels.push({ x: (chain.x + hover.x) / 2, z: (chain.z + hover.z) / 2, text: `${(Math.round(Math.hypot(hover.x - chain.x, hover.z - chain.z) * 100) / 100).toLocaleString()} m`, cls: 'll' });
+  }
+  function placeLabels() {
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    labelBox.replaceChildren(...lastLabels.map((l) => {
+      const v = new T.Vector3(l.x, 0.1, l.z).project(camera), el = document.createElement('span');
+      el.className = l.cls;
+      el.textContent = l.text;
+      el.style.setProperty('translate', `${((v.x + 1) / 2) * w}px ${((1 - v.y) / 2) * h}px`);
+      return el;
+    }));
+  }
+
+  function aim() {
+    camera.position.set(view.x, view.h * Math.cos(TILT), view.z + view.h * Math.sin(TILT));
+    camera.lookAt(view.x, 0, view.z);
+  }
+  function render() { aim(); renderer.render(scene, camera); placeLabels(); }
+  function resize() {
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / Math.max(1, h);
+    camera.updateProjectionMatrix();
+    render();
+  }
+
+  // The point on the floor under the pointer.
+  const ray = new T.Raycaster(), floor = new T.Plane(new T.Vector3(0, 1, 0), 0), hit = new T.Vector3();
+  function world(e) {
+    const r = canvas.getBoundingClientRect();
+    ray.setFromCamera(new T.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+    return ray.ray.intersectPlane(floor, hit) ? { x: hit.x, z: hit.z } : { x: view.x, z: view.z };
+  }
+  // Zoom towards a point: it stays under the pointer.
+  function zoom(f, e) {
+    const before = world(e);
+    view.h = Math.min(200, Math.max(4, view.h * f));
+    aim(); camera.updateMatrixWorld();
+    const after = world(e);
+    view.x += before.x - after.x; view.z += before.z - after.z;
+    render();
+  }
+  function pan(dx, dz) { view.x -= dx; view.z -= dz; render(); }
+  // Frame a box, leaving room for the toolbar and the side panel.
+  function fit([x1, z1, x2, z2], pad = 1) {
+    const w = canvas.clientWidth, h = canvas.clientHeight, wide = w > 760;
+    const usableW = w - (wide ? 380 : 20), usableH = h - (wide ? 100 : h * 0.38 + 90);
+    const vf = 2 * Math.tan((camera.fov * Math.PI) / 360);
+    const needW = (x2 - x1 + pad * 2) / (vf * camera.aspect * (usableW / w)), needH = (z2 - z1 + pad * 2) / (vf * (usableH / h));
+    view.h = Math.min(200, Math.max(8, needW, needH));
+    view.x = (x1 + x2) / 2 + (wide ? (380 / 2 / w) * view.h * vf * camera.aspect : 0);
+    view.z = (z1 + z2) / 2 - (wide ? (100 / 2 / h) * view.h * vf : (90 / 2 - (h * 0.38) / 2) / h * view.h * vf);
+    render();
+  }
+
+  colours();
+  const themeWatch = matchMedia('(prefers-color-scheme: dark)');
+  const recolour = () => { colours(); render(); };
+  themeWatch.addEventListener('change', recolour);
+
+  function dispose() { themeWatch.removeEventListener('change', recolour); clearLayer(); texture?.dispose(); renderer.dispose(); labelBox.replaceChildren(); }
+
+  // Where a floor point shows on the screen: lets the browser checks tap a spot on the plan.
+  canvas.toScreen = (x, z) => { aim(); camera.updateMatrixWorld(); const v = new T.Vector3(x, 0, z).project(camera), r = canvas.getBoundingClientRect(); return [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height]; };
+
+  return { draw, world, zoom, pan, fit, resize, recolour, dispose };
+}

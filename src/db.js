@@ -207,6 +207,8 @@ const MIGRATIONS = [
   `ALTER TABLE members ADD COLUMN bg TEXT;
    ALTER TABLE members ADD COLUMN grad TEXT;
    CREATE TABLE photo (id INTEGER PRIMARY KEY CHECK (id = 1), data BLOB NOT NULL, at INTEGER NOT NULL);`,
+  // 21: the floor plan picture traced in the layout editor (the layout itself is a setting).
+  `CREATE TABLE plan_image (id INTEGER PRIMARY KEY CHECK (id = 1), data BLOB NOT NULL, at INTEGER NOT NULL);`,
 ];
 
 export function openDb(file) {

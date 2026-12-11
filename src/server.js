@@ -6,7 +6,8 @@ import { devicesFor, DOMAINS, domainsFor, plan } from './devices.js';
 import { isSafety, needsFor, sensorsFor } from './sensors.js';
 import { createAddDevice } from './adddevice.js';
 import { createPresence } from './presence.js';
-import { createDisplay, PHOTO_MAX } from './display.js';
+import { createDisplay, decodeJpeg, PHOTO_MAX } from './display.js';
+import { createLayout } from './layout.js';
 import { markRead, noticesFor, notify, onNotice, rules, saveRules, unreadFor } from './notify.js';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -98,8 +99,10 @@ async function serveStatic(req, res, publicDir) {
   if (path.includes('\0') || !file.startsWith(publicDir + sep)) return send(res, 404, { error: 'not_found' });
   try {
     const data = await readFile(file);
-    // shortcut: no-cache on everything (browser revalidates); add hashed file names if the Pi gets slow.
-    send(res, 200, data, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-cache' });
+    // shortcut: no-cache on our own files (browser revalidates); add hashed file names if the Pi gets slow.
+    // Vendored libraries sit in folders named by version, so they never change and can be kept for good.
+    const cache = path.startsWith('/vendor/') ? 'public, max-age=31536000, immutable' : 'no-cache';
+    send(res, 200, data, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': cache });
   } catch {
     send(res, 404, { error: 'not_found' });
   }
@@ -151,6 +154,7 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
   const adder = createAddDevice(ha);
   const presence = createPresence(db, ha);
   const display = createDisplay(db);
+  const layout = createLayout(db);
   const liveFns = new Set(); // open screens, told by name when something they show changes (people, display)
   const tell = (event) => { for (const fn of liveFns) fn(event); };
   ha.onChange((id) => { if (id && presence.changed(id)) tell('people'); });
@@ -366,6 +370,11 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       const data = display.photo();
       if (!data) return send(res, 404, { error: 'not_found' });
       return send(res, 200, Buffer.from(data), { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=31536000, immutable' });
+    }
+    // The floor plan, for every screen but a guest's: where the house's walls and rooms are is no visitor's business.
+    if (route === 'GET /api/layout') {
+      if (who.profile.kind === 'guest') return send(res, 403, { error: 'not_for_guests' });
+      return send(res, 200, layout.read());
     }
     // The kiosk, on Household, switches to the one person who just walked into its room. Never to Settings.
     if (route === 'POST /api/profile/nearby') {
@@ -669,6 +678,33 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       audit(db, by, 'Removed the background photo');
       tell('display');
       return send(res, 200, display.forProfile(who.profile));
+    }
+
+    // The layout editor. Saved whole, with the version it started from.
+    if (route === 'PUT /api/layout') {
+      const body = await readJson(req, 256 * 1024);
+      const problem = layout.save(body.layout, body.version);
+      if (problem) return send(res, problem === 'changed' ? 409 : 422, { error: problem });
+      audit(db, by, 'Changed the layout');
+      tell('layout');
+      return send(res, 200, layout.read());
+    }
+    if (route === 'GET /api/layout/image') {
+      const data = layout.image();
+      if (!data) return send(res, 404, { error: 'not_found' });
+      return send(res, 200, Buffer.from(data), { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=31536000, immutable' });
+    }
+    if (route === 'PUT /api/layout/image') {
+      const jpeg = decodeJpeg((await readJson(req, Math.ceil(PHOTO_MAX / 3) * 4 + 1024)).data);
+      if (!jpeg) return send(res, 422, { error: 'bad_photo' });
+      layout.saveImage(jpeg);
+      audit(db, by, 'Added a floor plan picture');
+      return send(res, 200, layout.read());
+    }
+    if (route === 'DELETE /api/layout/image') {
+      layout.removeImage();
+      audit(db, by, 'Removed the floor plan picture');
+      return send(res, 200, layout.read());
     }
 
     if (route === 'GET /api/vault') return send(res, 200, { locked: vault.locked });

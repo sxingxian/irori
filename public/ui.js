@@ -194,3 +194,22 @@ export function showHomeName(name) {
   for (const el of document.querySelectorAll('[data-home]')) el.textContent = name;
   document.title = name;
 }
+
+// A picture becomes a plain JPEG no bigger than 2560 px on its longest side, drawn fresh on a canvas, as base64.
+// The hub checks it again and strips what's left. Null (after saying why) when it can't be used.
+export async function photoData(file, longest = 2560, max = 2 * 1024 * 1024) {
+  let img;
+  try { img = await createImageBitmap(file); } catch { toast('That file isn’t a picture this screen can open.'); return null; }
+  const k = Math.min(1, longest / Math.max(img.width, img.height));
+  const c = Object.assign(document.createElement('canvas'), { width: Math.round(img.width * k), height: Math.round(img.height * k) });
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); // transparent plans turn white, not black
+  g.drawImage(img, 0, 0, c.width, c.height);
+  img.close();
+  for (const q of [0.85, 0.72, 0.6, 0.45]) {
+    const blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', q));
+    if (blob && blob.size <= max) return new Promise((ok) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result).split(',')[1]); fr.onerror = () => ok(null); fr.readAsDataURL(blob); });
+  }
+  toast('That photo is too large to use.');
+  return null;
+}
