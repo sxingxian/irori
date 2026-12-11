@@ -662,7 +662,7 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       const body = await readJson(req);
       const problem = display.setHousehold(body);
       if (problem) return send(res, 422, { error: problem });
-      audit(db, by, `Changed the household background to ${body.bg === 'gradient' ? `the ${body.grad} gradient` : body.bg}`);
+      audit(db, by, `Changed the household background to ${body.bg === 'gradient' ? `the ${body.grad} gradient` : { house: 'the live house', still: 'the still house' }[body.bg] ?? body.bg}`);
       tell('display');
       return send(res, 200, display.forProfile(who.profile));
     }

@@ -4,8 +4,8 @@ import { $, api, toast, MESSAGES, photoData } from './ui.js';
    The hub says what this screen shows for whoever is using it; this file only paints it. */
 
 const GRADS = [['ember', 'Ember'], ['dusk', 'Dusk'], ['sea', 'Sea'], ['forest', 'Forest'], ['mono', 'Mono']];
-const HOUSE_BGS = [['plain', 'Plain', 'Graphite only. Lightest on power.'], ['gradient', 'Moving gradient', 'Soft colour drifting slowly. Pauses in Lite mode.'], ['photo', 'Your photo', 'A picture of your own, dimmed so text stays readable.']];
-const OWN_BGS = [['home', 'Household'], ['plain', 'Plain'], ['gradient', 'Gradient']];
+const HOUSE_BGS = [['house', 'Live 3D house', 'The house turns slowly behind every screen.'], ['still', '3D house, still', 'The same house, holding still. Uses less power.'], ['plain', 'Plain', 'Graphite only. The house still shows on the Map.'], ['gradient', 'Moving gradient', 'Soft colour drifting slowly. Pauses in Lite mode.'], ['photo', 'Your photo', 'A picture of your own, dimmed so text stays readable.']];
+const OWN_BGS = [['home', 'Household'], ['house', 'House'], ['plain', 'Plain'], ['gradient', 'Gradient']];
 const root = document.documentElement;
 let d = null;
 
@@ -38,7 +38,7 @@ function drawHousehold() {
     `<button class="r pick" type="button" data-bgk="${k}" aria-current="${h.bg === k}"><span class="txt">${n}<small>${note}</small></span></button>`).join('')}</div>
     ${h.bg === 'gradient' ? swatches(h.grad, 'data-grad') : ''}
     ${d.hasPhoto ? '<div class="acts"><button class="pill" type="button" data-bgact="pick">Choose another photo</button><button class="pill" type="button" data-bgact="clear">Remove photo</button></div>' : ''}
-    <p class="meta">Each person can pick their own from their menu. Photos are shrunk on this screen, and the hub strips location and camera details before keeping them.</p>`;
+    <p class="meta">The house is the one drawn in Map, Edit layout; until then the background stays plain. Lite mode holds it still on this screen. Each person can pick their own from their menu. Photos are shrunk on this screen, and the hub strips location and camera details before keeping them.</p>`;
 }
 
 async function load() {

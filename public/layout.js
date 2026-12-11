@@ -1,5 +1,6 @@
 import { $, api, esc, toast, askPin, MESSAGES, photoData } from './ui.js';
 import { CAT, GROUPS, MOUNTS, mountsOf, extent, wallSnap } from './furniture.js';
+import { setHouseLayout } from './house.js';
 
 /* The Map: the home's floor plan seen from above, and the layout editor where an admin draws it.
    Everything is in metres; the SVG's viewBox does the zooming. The hub validates whatever is saved. */
@@ -16,7 +17,8 @@ const ICON = {
 };
 const icon = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
 
-let saved = { layout: { walls: [], rooms: [], doors: [], furn: [], plan: null }, version: 0, image: null };
+const EMPTY = { walls: [], rooms: [], doors: [], furn: [], plan: null };
+let saved = { layout: EMPTY, version: 0, image: null };
 let role = 'household', imgSize = null;
 
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -84,6 +86,7 @@ function showMap() {
   $('#mapRooms').hidden = !L.rooms.length;
   $('#mapSub').textContent = empty ? '' : `${L.rooms.length} room${L.rooms.length === 1 ? '' : 's'} · ${L.walls.length} wall${L.walls.length === 1 ? '' : 's'}`;
   $('#editMap').hidden = role !== 'admin';
+  setHouseLayout(role === 'guest' ? null : L);
 }
 
 async function loadImageSize() {
@@ -101,7 +104,7 @@ async function load() {
   showMap();
 }
 export const showLayout = load;
-export function layoutFor(profile) { role = profile.role; if (!ed) showMap(); }
+export function layoutFor(profile) { role = profile.role; if (ed) return; if (role !== 'guest') return load(); saved = { layout: EMPTY, version: 0, image: null }; showMap(); } // the house behind the screens needs it too
 
 /* ---------- the editor */
 

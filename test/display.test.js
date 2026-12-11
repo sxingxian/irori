@@ -50,13 +50,14 @@ test('backgrounds: the household’s is an admin’s, each member may pick their
   const { cookie } = await call('POST', '/api/session', { pin: '5093' });
   await call('POST', '/api/profile', { to: 'household' }, cookie);
   let r = await call('GET', '/api/display', undefined, cookie);
-  assert.deepEqual([r.bg, r.grad, r.mine, r.photo], ['plain', 'ember', null, null]);
+  assert.deepEqual([r.bg, r.grad, r.mine, r.photo], ['house', 'ember', null, null], 'the live house first');
   assert.equal((await call('PUT', '/api/display', { bg: 'gradient', grad: 'sea' }, cookie)).status, 403, 'Settings closed');
   assert.equal((await call('PUT', '/api/display/mine', { bg: 'plain', grad: 'sea' }, cookie)).status, 403, 'the household has no own');
 
   await call('POST', '/api/admin', { pin: '5093' }, cookie);
   assert.equal((await call('PUT', '/api/display', { bg: 'photo', grad: 'sea' }, cookie)).error, 'no_photo');
-  assert.equal((await call('PUT', '/api/display', { bg: 'house', grad: 'sea' }, cookie)).error, 'bad_value', 'no house yet');
+  assert.equal((await call('PUT', '/api/display', { bg: 'castle', grad: 'sea' }, cookie)).error, 'bad_value');
+  assert.equal((await call('PUT', '/api/display', { bg: 'still', grad: 'sea' }, cookie)).bg, 'still');
   assert.equal((await call('PUT', '/api/display', { bg: 'gradient', grad: 'url(x)' }, cookie)).error, 'bad_value');
   r = await call('PUT', '/api/display', { bg: 'gradient', grad: 'sea' }, cookie);
   assert.deepEqual([r.bg, r.grad], ['gradient', 'sea']);
@@ -81,7 +82,7 @@ test('backgrounds: the household’s is an admin’s, each member may pick their
 
   await call('POST', '/api/admin', { pin: '5093' }, cookie);
   r = await call('DELETE', '/api/display/photo', undefined, cookie);
-  assert.deepEqual([r.bg, r.hasPhoto], ['plain', false]);
+  assert.deepEqual([r.bg, r.hasPhoto], ['house', false]);
   assert.deepEqual(auditPage(db, 0, 10).entries.map((e) => e.what).filter((w) => /background|photo/.test(w)).reverse(),
-    ['Changed the household background to the sea gradient', 'Changed the household background to a photo', 'Removed the background photo']);
+    ['Changed the household background to the still house', 'Changed the household background to the sea gradient', 'Changed the household background to a photo', 'Removed the background photo']);
 });

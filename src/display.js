@@ -3,8 +3,8 @@
 import { getSetting, setSetting } from './db.js';
 
 export const GRADS = ['ember', 'dusk', 'sea', 'forest', 'mono'];
-const HOUSEHOLD_BGS = ['plain', 'gradient', 'photo'];
-const OWN_BGS = ['home', 'plain', 'gradient']; // 'home' = follow the household
+const HOUSEHOLD_BGS = ['house', 'still', 'plain', 'gradient', 'photo']; // the house turning, or holding still
+const OWN_BGS = ['home', 'house', 'plain', 'gradient']; // 'home' = follow the household
 export const PHOTO_MAX = 2 * 1024 * 1024;
 
 const pick = (v, list, fallback) => (list.includes(v) ? v : fallback);
@@ -37,7 +37,7 @@ export function decodeJpeg(base64) {
 export function createDisplay(db) {
   const household = () => {
     const at = photoAt();
-    const bg = pick(getSetting(db, 'display_bg'), HOUSEHOLD_BGS, 'plain');
+    const bg = pick(getSetting(db, 'display_bg'), HOUSEHOLD_BGS, 'house');
     return { bg: bg === 'photo' && !at ? 'plain' : bg, grad: pick(getSetting(db, 'display_grad'), GRADS, 'ember') };
   };
   const photoAt = () => db.prepare('SELECT at FROM photo WHERE id = 1').get()?.at ?? null;
@@ -78,7 +78,7 @@ export function createDisplay(db) {
 
   function removePhoto() {
     db.prepare('DELETE FROM photo WHERE id = 1').run();
-    if (getSetting(db, 'display_bg') === 'photo') setSetting(db, 'display_bg', 'plain');
+    if (getSetting(db, 'display_bg') === 'photo') setSetting(db, 'display_bg', 'house');
   }
 
   const photo = () => db.prepare('SELECT data FROM photo WHERE id = 1').get()?.data ?? null;
