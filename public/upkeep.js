@@ -11,6 +11,9 @@ const MSG = {
   bad_day: 'Pick a day.',
   bad_room: 'That room is no longer on the map. Pick another.',
   needs_day: 'Pick the new end date, after today.',
+  bad_tel: 'Use a phone number with 6 to 15 digits.',
+  bad_link: 'Use a link that starts with https://',
+  bad_who: 'Say who to call in up to 40 characters.',
   too_many: 'That’s the most Upkeep can hold. Remove some first.',
   not_allowed: 'Only admins and adults can change Upkeep.',
   not_found: 'That’s gone. It may have been removed on another screen.',
@@ -55,7 +58,7 @@ function openSheet(mode, x = null) {
   everyTouched = mode !== 'add';
   const renew = mode === 'renew';
   for (const el of document.querySelectorAll('#upForm [data-up]')) el.hidden = renew;
-  for (const id of ['upName', 'upKind', 'upEvery', 'upRoom']) $(`#${id}`).disabled = renew; // hidden fields aren't sent or checked
+  for (const id of ['upName', 'upKind', 'upEvery', 'upRoom', 'upWho', 'upTel', 'upLink']) $(`#${id}`).disabled = renew; // hidden fields aren't sent or checked
   $('#upSheetT').textContent = renew ? `Renew ${x.name}` : mode === 'edit' ? 'Edit item' : 'Add item';
   $('#upDueL').textContent = renew ? 'New end date' : 'Due';
   $('#upSave').textContent = mode === 'add' ? 'Add' : 'Save';
@@ -69,6 +72,7 @@ function openSheet(mode, x = null) {
   $('#upKind').value = x?.kind ?? 'filter';
   $('#upEvery').value = x ? String(x.every ?? '') : EVERY.filter;
   $('#upRoom').value = x?.room ?? '';
+  $('#upWho').value = x?.who ?? ''; $('#upTel').value = x?.tel ?? ''; $('#upLink').value = x?.link ?? '';
   $('#upDue').value = renew ? '' : x?.due ?? plus(90);
   $('#upDue').min = renew ? plus(1) : '2000-01-01';
   $('#app').inert = true;
@@ -86,7 +90,7 @@ async function save(e) {
   if (!open) return closeSheet();
   const { mode, x } = open;
   const body = mode === 'renew' ? { due: $('#upDue').value }
-    : { name: $('#upName').value.trim(), kind: $('#upKind').value, due: $('#upDue').value, every: $('#upEvery').value ? Number($('#upEvery').value) : null, room: $('#upRoom').value || null };
+    : { name: $('#upName').value.trim(), kind: $('#upKind').value, due: $('#upDue').value, every: $('#upEvery').value ? Number($('#upEvery').value) : null, room: $('#upRoom').value || null, who: $('#upWho').value.trim(), tel: $('#upTel').value.trim(), link: $('#upLink').value.trim() };
   const r = mode === 'add' ? await api('POST', '/api/upkeep', body) : mode === 'edit' ? await api('PATCH', `/api/upkeep/${x.id}`, body) : await api('PUT', `/api/upkeep/${x.id}/done`, body);
   if (r.status !== 200 && r.status !== 201) return toast(MSG[r.error] ?? 'That did not save. Try again.');
   closeSheet();

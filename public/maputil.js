@@ -100,10 +100,32 @@ function itemView() {
     + (x.photo ? `<button class="pill ib" type="button" data-photo="remove" aria-label="Remove photo" title="Remove photo">${BIN}</button>` : '') + '</div>' : '';
   const r = has && routeTo(L, fromRoom(), { ...x.spot, name: x.name, where: x.where });
   return head + (has ? `<div class="r"><div class="txt">Where<small>${esc(x.where || `In the ${x.roomName ?? 'house'}`)}</small></div></div>` : `<div class="r"><div class="txt">No spot yet<small>${canChange ? 'Place it on the map so everyone can find it.' : 'An admin or an adult can place it on the map.'}</small></div></div>`)
-    + acts
+    + acts + contactView(x)
     + (has ? `<h3>How to get there</h3><label class="lbl" for="uFrom">Where are you?</label><select class="f" id="uFrom"><option value="">Pick a room</option>${rooms.map((o) => `<option value="${o.id}"${o.id === fromRoom() ? ' selected' : ''}>${esc(o.name)}</option>`).join('')}</select>`
       + (r ? `<ol class="dirs">${r.steps.map((t) => `<li>${esc(t)}</li>`).join('')}</ol><p class="meta num">${r.ok ? `About ${Math.max(1, Math.round(r.m))} m, ${Math.max(5, Math.ceil(r.m / 1.2 / 5) * 5)} seconds’ walk.` : 'No doorway on the map joins these rooms yet, so the line is drawn straight.'}</p>` : '') : '');
 }
+
+// Phone and link: a code to scan on big screens, Call and Open link everywhere. The hub draws the codes.
+const telUri = (t) => `tel:${t.replace(/[^\d+]/g, '')}`;
+function contactView(x) {
+  const code = (what, label) => `<button class="qrimg" type="button" data-qrbig="${what}" aria-label="${label}"><img src="/api/upkeep/${x.id}/qr/${what}?v=${encodeURIComponent(what === 'tel' ? x.tel : x.link)}" alt=""></button>`;
+  const rows = [
+    x.tel && `<div class="qr">${code('tel', `Show a larger code to call ${esc(x.who || x.tel)}`)}<div class="txt">Call ${esc(x.who || 'this number')}<small class="num">${esc(x.tel)}</small></div><a class="pill" href="${esc(telUri(x.tel))}">Call</a></div>`,
+    x.link && `<div class="qr">${code('link', `Show a larger code for the link to ${esc(x.host)}`)}<div class="txt">Opens ${esc(x.host)}<small>${esc(x.link)}</small></div><a class="pill" href="${esc(x.link)}" target="_blank" rel="noopener noreferrer">Open link</a></div>`,
+  ].filter(Boolean);
+  if (!rows.length) return canChange ? '<h3>Phone and link</h3><p class="meta">Add a contractor’s number or a manual or warranty link when you edit it in Upkeep. A code appears here for phones to scan.</p>' : '';
+  return `<h3>Phone and link</h3><p class="meta qrhint">Scan a code with your phone’s camera. Tap it to make it bigger.</p>${rows.join('')}`;
+}
+function bigCode(what) {
+  const x = item;
+  $('#qrT').textContent = what === 'tel' ? `Call ${x.who || x.tel}` : `Open ${x.host}`;
+  $('#qrBigImg').src = `/api/upkeep/${x.id}/qr/${what}?v=${encodeURIComponent(what === 'tel' ? x.tel : x.link)}`;
+  $('#qrBigImg').alt = what === 'tel' ? `QR code to call ${x.tel}` : `QR code for ${x.link}`;
+  $('#app').inert = true;
+  $('#qrSheet').hidden = false;
+  $('#qrClose').focus();
+}
+function closeCode() { if ($('#qrSheet').hidden) return; $('#qrSheet').hidden = true; $('#app').inert = false; }
 
 async function itemAction(t) {
   const d = t.dataset;
@@ -207,11 +229,16 @@ export function startMapUtils(onChange, live) {
   const file = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', id: 'upPhotoFile', hidden: true });
   file.addEventListener('change', () => { const f = file.files[0]; file.value = ''; addPhoto(f); });
   document.body.append(file);
+  $('#qrClose').addEventListener('click', closeCode);
+  $('#qrSheet').addEventListener('click', (e) => { if (e.target.id === 'qrSheet') closeCode(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeCode(); });
   addEventListener('hashchange', () => { if (location.hash !== '#map' && tab === 'item') { tab = 'rooms'; item = null; placing = null; } });
   box.addEventListener('input', (e) => { if (e.target.id === 'upWhere' && placing) placing.where = e.target.value; });
   box.addEventListener('click', (e) => {
     const it = e.target.closest('[data-spot],[data-photo]');
     if (it) return itemAction(it);
+    const big = e.target.closest('[data-qrbig]');
+    if (big) return bigCode(big.dataset.qrbig);
     const t = e.target.closest('[data-mt],[data-ly],[data-lyall],[data-uback],[data-usel],[data-ugo],[data-pg]');
     if (!t) return;
     const d = t.dataset;

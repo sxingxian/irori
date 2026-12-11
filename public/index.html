@@ -502,6 +502,10 @@
    <div><label class="lbl" for="upDue" id="upDueL">Due</label><input class="f num" id="upDue" type="date" min="2000-01-01" max="2100-12-31" required></div>
    <div data-up="all"><label class="lbl" for="upEvery">Repeats</label><select class="f" id="upEvery"><option value="">Doesn’t repeat</option><option value="1">Every month</option><option value="3">Every 3 months</option><option value="6">Every 6 months</option><option value="12">Every year</option><option value="24">Every 2 years</option></select></div>
    <div data-up="all"><label class="lbl" for="upRoom">Room it’s in</label><select class="f" id="upRoom"></select></div>
+   <div data-up="all"><label class="lbl" for="upWho">Who to call (optional)</label><input class="f" id="upWho" maxlength="40" autocomplete="off" placeholder="Aircon contractor"></div>
+   <div data-up="all"><label class="lbl" for="upTel">Phone (optional)</label><input class="f num" id="upTel" type="tel" inputmode="tel" maxlength="24" autocomplete="off" placeholder="+65 6123 4567"></div>
+   <div class="full" data-up="all"><label class="lbl" for="upLink">Manual or warranty link (optional)</label><input class="f" id="upLink" type="text" inputmode="url" maxlength="300" autocomplete="off" spellcheck="false" placeholder="https://"></div>
+   <p class="meta full" data-up="all">A phone number or https link gets a QR code, made on the hub, so a phone can scan it from the Map.</p>
   </div>
   <div class="acts">
    <button class="pill solid" type="submit" id="upSave">Add</button>
@@ -509,6 +513,15 @@
    <button class="pill ib" type="button" id="upRemove" aria-label="Remove this item" title="Remove"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg></button>
   </div>
  </form>
+</div>
+
+<div class="ov" id="qrSheet" role="dialog" aria-modal="true" aria-labelledby="qrT" hidden>
+ <div class="sheet gl qrsheet" tabindex="-1">
+  <h2 id="qrT"></h2>
+  <img id="qrBigImg" alt="">
+  <p class="meta" id="qrNote">Point your phone’s camera at the code.</p>
+  <div class="acts"><button class="pill" type="button" id="qrClose">Close</button></div>
+ </div>
 </div>
 
 <div class="ov" id="lsSheet" role="dialog" aria-modal="true" aria-labelledby="lsT" hidden>
