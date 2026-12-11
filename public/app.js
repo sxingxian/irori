@@ -119,7 +119,7 @@ startDevices(live);
 startPresence(live, reloadMe);
 startDisplay(live);
 startLayout(live);
-startHouse();
+startHouse(live);
 startAddDevice();
 startPush();
 // Whenever the person using the screen changes, the greeting and the menu follow.

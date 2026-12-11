@@ -8,7 +8,7 @@ import { addMember, setPin } from '../src/members.js';
 import { createHub } from '../src/server.js';
 import { createVault } from '../src/vault.js';
 import { createHomeAssistant } from '../src/homeassistant.js';
-import { devicesFor, plan } from '../src/devices.js';
+import { devicesFor, plan, litAreas } from '../src/devices.js';
 import { auditPage } from '../src/audit.js';
 
 const ENTITIES = [
@@ -28,6 +28,11 @@ test('each role sees only the kinds of device it may control', () => {
   assert.deepEqual(devicesFor(ha, 'household').map((d) => d.id), ['light.lamp', 'light.desk']);
   assert.deepEqual(devicesFor(ha, 'guest'), []);
   assert.equal(devicesFor(ha, 'adult').find((d) => d.id === 'light.lamp').level, 50);
+});
+
+test('a room glows when any light in it is on; nothing else about the lights leaves the hub', () => {
+  const es = [{ id: 'light.a', state: 'on', area: 'k' }, { id: 'light.b', state: 'on', area: 'k' }, { id: 'light.c', state: 'off', area: 'b' }, { id: 'switch.d', state: 'on', area: 'b' }, { id: 'light.e', state: 'on', area: null }];
+  assert.deepEqual(litAreas({ entities: () => es }), ['k']);
 });
 
 test('the hub picks the service; unlocking and big doors ask for a PIN', () => {
@@ -74,6 +79,7 @@ test('rooms come from areas: the entity’s own, else its device’s, else the p
   await ha.save({ url: 'http://ha.local:8123', token: 'tok' });
   const rooms = Object.fromEntries(ha.entities().map((e) => [e.id, e.room]));
   assert.deepEqual(rooms, { 'light.bulb': 'Kitchen', 'switch.plug': 'Bedroom', 'light.loose': null }, 'settings-only entities are left out');
+  assert.equal(ha.entities().find((e) => e.id === 'light.bulb').area, 'k', 'its device’s area, for lighting rooms on the house');
   await ha.call('light', 'turn_on', {}, ['light.bulb']);
   assert.deepEqual(sent.at(-1), { type: 'call_service', domain: 'light', service: 'turn_on', service_data: {}, target: { entity_id: ['light.bulb'] }, id: sent.at(-1).id });
   ha.stop();

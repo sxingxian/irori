@@ -1,4 +1,4 @@
-import { $ } from './ui.js';
+import { $, api } from './ui.js';
 
 /* The live house: the drawn layout in 3D, behind every screen when the background is the house, and on the
    Map where it can be turned and zoomed. One scene, one WebGL context: its canvas moves between the two.
@@ -7,7 +7,7 @@ import { $ } from './ui.js';
 const SPIN = 0.035;   // radians a second, about one turn every three minutes
 const FRAME = 1000 / 30;
 const root = document.documentElement, reduce = matchMedia('(prefers-reduced-motion: reduce)');
-let L = null, sc = null, loading = null, noGl = false, place = null, running = false, last = 0;
+let L = null, lit = new Set(), sc = null, loading = null, noGl = false, place = null, running = false, last = 0;
 const canvas = Object.assign(document.createElement('canvas'), { className: 'house' });
 const labels = Object.assign(document.createElement('div'), { className: 'edlabels' });
 
@@ -47,12 +47,14 @@ export async function update() {
   labels.hidden = to !== 'map';
   if (box && (place !== to || !sc.drawn)) {
     sc.view.tilt = to === 'map' ? 0.6 : 0.95;
-    sc.draw(L);
+    sc.draw(L, { lit });
     sc.drawn = true;
     frame3d(to);
   }
+  const fresh = to && place !== to;
   place = to;
   spin();
+  if (fresh) lights();
 }
 
 // The whole house in view: snug on the Map, smaller and quieter behind the screens.
@@ -73,11 +75,22 @@ function frame(t) {
   requestAnimationFrame(frame);
 }
 
+// Rooms with a light on glow. Asked again whenever a device changes, only while the house is showing.
+async function lights() {
+  if (!place || !L.rooms.some((r) => r.area)) return;
+  const r = await api('GET', '/api/house/lit');
+  if (r.status !== 200) return;
+  const now = new Set(r.lit);
+  if (now.size === lit.size && [...now].every((a) => lit.has(a))) return;
+  lit = now;
+  if (place) sc.draw(L, { lit });
+}
+
 // The layout to show; called whenever the Map loads it.
 export function setHouseLayout(layout) {
   L = layout;
   if (sc) sc.drawn = false;
-  update();
+  update().then(lights);
 }
 
 // On the Map: drag to turn around the house, pinch or scroll to zoom.
@@ -103,14 +116,15 @@ function mapControls() {
   box.addEventListener('dblclick', () => { if (sc && hasHouse()) sc.fit(bounds(), 0.6, false); });
 }
 
-export function startHouse() {
+export function startHouse(live) {
+  live.addEventListener('devices', () => { if (!document.hidden) lights(); });
   mapControls();
   // Whatever moves the house: the background choice, Lite mode, the Map opening, the editor, a hidden tab.
   const watch = new MutationObserver(() => update());
   watch.observe(root, { attributes: true, attributeFilter: ['data-bg', 'data-lite'] });
   watch.observe(document.body, { attributes: true, attributeFilter: ['class'] });
   watch.observe($('#v-map'), { attributes: true, attributeFilter: ['class'] });
-  document.addEventListener('visibilitychange', spin);
+  document.addEventListener('visibilitychange', () => { spin(); if (!document.hidden) lights(); });
   reduce.addEventListener('change', spin);
   addEventListener('resize', () => { if (place) { sc.resize(); if (place === 'bg') frame3d('bg'); } });
 }

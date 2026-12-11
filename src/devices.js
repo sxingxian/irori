@@ -33,6 +33,9 @@ export function devicesFor(ha, role) {
     .sort((x, y) => (x.room === null) - (y.room === null) || (x.room ?? '').localeCompare(y.room ?? '') || x.name.localeCompare(y.name));
 }
 
+// The Home Assistant rooms (area ids) with a light on: the house lights them up. Only that, no light names.
+export const litAreas = (ha) => [...new Set(ha.entities().filter((e) => domainOf(e.id) === 'light' && e.state === 'on' && e.area).map((e) => e.area))];
+
 // Turns an asked-for action into a Home Assistant service call, or says why not.
 // pin: true when the action must be confirmed with the person's own PIN first.
 export function plan(t, act, value) {

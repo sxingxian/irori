@@ -2,7 +2,7 @@ import { contacts, createEmail, setContact } from './email.js';
 import { createTelegram } from './telegram.js';
 import { createWebPush } from './webpush.js';
 import { createHomeAssistant } from './homeassistant.js';
-import { devicesFor, DOMAINS, domainsFor, plan } from './devices.js';
+import { devicesFor, DOMAINS, domainsFor, plan, litAreas } from './devices.js';
 import { isSafety, needsFor, sensorsFor } from './sensors.js';
 import { createAddDevice } from './adddevice.js';
 import { createPresence } from './presence.js';
@@ -375,6 +375,11 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
     if (route === 'GET /api/layout') {
       if (who.profile.kind === 'guest') return send(res, 403, { error: 'not_for_guests' });
       return send(res, 200, layout.read());
+    }
+    // Which rooms have a light on, for the house to glow: as public as the plan, so every screen but a guest's.
+    if (route === 'GET /api/house/lit') {
+      if (who.profile.kind === 'guest') return send(res, 403, { error: 'not_for_guests' });
+      return send(res, 200, { lit: ha ? litAreas(ha) : [] });
     }
     // The kiosk, on Household, switches to the one person who just walked into its room. Never to Settings.
     if (route === 'POST /api/profile/nearby') {

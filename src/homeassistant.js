@@ -96,7 +96,7 @@ export function createHomeAssistant(db, vault, { WebSocket = globalThis.WebSocke
     for (const [id, s] of states) {
       const p = placed.get(id);
       if (p?.hidden) continue;
-      out.push({ id, state: s.state, attributes: s.attributes, changed: s.changed, device: p?.device ?? null, room: (p?.area && areas.get(p.area)) || null });
+      out.push({ id, state: s.state, attributes: s.attributes, changed: s.changed, device: p?.device ?? null, area: p?.area ?? null, room: (p?.area && areas.get(p.area)) || null });
     }
     return out;
   }
