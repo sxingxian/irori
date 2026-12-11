@@ -439,6 +439,16 @@
  </div>
 </div>
 
+<button class="askb gl" id="askBtn" type="button" aria-haspopup="dialog" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>Ask irori</button>
+<div class="ov" id="askSheet" role="dialog" aria-modal="true" aria-labelledby="askT" hidden>
+ <div class="sheet gl wide" tabindex="-1">
+  <div class="cardh"><h2 id="askT">Ask irori</h2><button class="pill ib" type="button" id="askClose" aria-label="Close" title="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div class="talk" id="askTalk" aria-live="polite"></div>
+  <form class="ask" id="askForm" autocomplete="off"><input class="f" id="askIn" maxlength="200" placeholder="Turn off the kitchen lights" aria-label="Ask irori" required><button class="pill solid" type="submit">Ask</button></form>
+  <p class="meta" id="askNote"></p>
+ </div>
+</div>
+
 <div class="ov" id="inbox" role="dialog" aria-modal="true" aria-labelledby="inT" hidden>
  <div class="sheet gl wide" tabindex="-1">
   <div class="cardh"><h2 id="inT">Notifications</h2><button class="pill ib" type="button" id="inClose" aria-label="Close" title="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>

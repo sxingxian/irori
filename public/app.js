@@ -12,6 +12,7 @@ import { startLayout, layoutFor, showLayout } from './layout.js';
 import { startHouse } from './house.js';
 import { startUpkeep, upkeepFor, showUpkeep } from './upkeep.js';
 import { startCameras, camerasFor, showCameras, hideCameras } from './cameras.js';
+import { startAsk, askFor } from './ask.js';
 import { startDevices, devicesFor, showDevices, openHealth, loadNeeds } from './devices.js';
 import { $, api, pad, toast, wrongPin, MESSAGES, askNewPin, PASSKEY, getPasskey, passkeysWork, setPasskeysHere, showHomeName } from './ui.js';
 
@@ -127,6 +128,7 @@ startLayout(live);
 startHouse(live);
 startUpkeep(live);
 startCameras(live);
+startAsk();
 startAddDevice();
 startPush();
 // Whenever the person using the screen changes, the greeting and the menu follow.
@@ -144,6 +146,7 @@ startPeople(me, (profile, members) => {
   layoutFor(profile);
   upkeepFor(profile);
   camerasFor(profile);
+  askFor(profile);
   tick();
 });
 startWeather({ api, toast });
