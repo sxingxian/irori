@@ -124,3 +124,22 @@ test('the vendored three.js is the release it claims to be', async () => {
   assert.equal(sum('three.module.js'), '104f56145899722094556490d787aae0617cc2fc3382f31df02d724ea1aee341');
   assert.equal(sum('three.core.js'), '613e370f76638fdef83926642bf256dc9615684922de1ce1f63a8583e5d78578');
 });
+
+test('the way to a shut-off goes room to room through the drawn doors', async () => {
+  const { routeTo } = await import('../public/route.js');
+  const L = {
+    rooms: [{ id: 'a', name: 'Living', x1: 0, z1: 0, x2: 4, z2: 4 }, { id: 'b', name: 'Hall', x1: 4, z1: 0, x2: 6, z2: 4 }, { id: 'c', name: 'Kitchen', x1: 6, z1: 0, x2: 9, z2: 4 }],
+    walls: [{ id: 'w1', x1: 4, z1: 0, x2: 4, z2: 4 }, { id: 'w2', x1: 6, z1: 0, x2: 6, z2: 4 }],
+    doors: [{ id: 'd1', wall: 'w1', t: 0.5, w: 0.9 }, { id: 'd2', wall: 'w2', t: 0.25, w: 0.9 }],
+  };
+  const valve = { name: 'Main water stop valve', where: 'Under the sink.', x: 8, z: 3 };
+  const r = routeTo(L, 'a', valve);
+  assert.equal(r.ok, true);
+  assert.deepEqual(r.steps, ['Start in the Living.', 'Go through the door into the Hall.', 'Go through the door into the Kitchen.', 'Main water stop valve: Under the sink.']);
+  assert.deepEqual(r.pts.map((p) => [p.x, p.z]), [[2, 2], [4, 2], [6, 1], [8, 3]]);
+  assert.equal(routeTo(L, 'c', { ...valve, where: '' }).steps.at(-1), 'Main water stop valve is in the Kitchen.');
+  const noDoor = routeTo({ ...L, doors: [L.doors[0]] }, 'a', valve); // nothing joins the hall to the kitchen
+  assert.equal(noDoor.ok, false);
+  assert.equal(noDoor.pts.length, 2);
+  assert.equal(routeTo(L, 'gone', valve), null);
+});

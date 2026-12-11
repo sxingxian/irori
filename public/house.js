@@ -1,4 +1,5 @@
 import { $, api } from './ui.js';
+import { centre, inside, doorPoint } from './route.js';
 
 /* The live house: the drawn layout in 3D, behind every screen when the background is the house, and on the
    Map where it can be turned and zoomed. One scene, one WebGL context: its canvas moves between the two.
@@ -7,7 +8,7 @@ import { $, api } from './ui.js';
 const SPIN = 0.035;   // radians a second, about one turn every three minutes
 const FRAME = 1000 / 30;
 const root = document.documentElement, reduce = matchMedia('(prefers-reduced-motion: reduce)');
-let L = null, lit = new Set(), seen = null, noMoves = false, walking = false, sc = null, loading = null, noGl = false, place = null, running = false, last = 0;
+let L = null, U = { kinds: new Set(), sel: null, way: null }, tapped = () => {}, lit = new Set(), seen = null, noMoves = false, walking = false, sc = null, loading = null, noGl = false, place = null, running = false, last = 0;
 const canvas = Object.assign(document.createElement('canvas'), { className: 'house' });
 const labels = Object.assign(document.createElement('div'), { className: 'edlabels' });
 
@@ -44,16 +45,24 @@ export async function update() {
     sc.resize();
   }
   if (!box) { canvas.remove(); labels.remove(); }
+  const fresh = to && place !== to;
   if (box && (place !== to || !sc.drawn)) {
     sc.view.tilt = to === 'map' ? 0.6 : 0.95;
-    sc.draw(L, { lit, names: to === 'map' });
+    place = to;
+    paint();
     sc.drawn = true;
     frame3d(to);
   }
-  const fresh = to && place !== to;
   place = to;
   spin();
   if (fresh) { lights(); steps(); }
+}
+
+// The house as it should look now; utility layers, the tapped line and the way show only on the Map.
+function paint() {
+  const map = place === 'map';
+  sc.draw(L, { lit, names: map, utils: map && U.kinds.size ? U.kinds : null, sel: map ? U.sel : null });
+  sc.route(map ? U.way : null);
 }
 
 // The whole house in view: snug on the Map, smaller and quieter behind the screens.
@@ -82,17 +91,15 @@ async function lights() {
   const now = new Set(r.lit);
   if (now.size === lit.size && [...now].every((a) => lit.has(a))) return;
   lit = now;
-  if (place) sc.draw(L, { lit, names: place === 'map' });
+  if (place) paint();
 }
 
 // Footsteps: someone moved between two drawn rooms. Only screens that see rooms (admins, adults) get moves;
 // the first answer just marks where we are, so a screen never replays the day when it opens.
-const centre = (r) => ({ x: (r.x1 + r.x2) / 2, z: (r.z1 + r.z2) / 2 });
-const inside = (r, p, m = 0.35) => p.x >= r.x1 - m && p.x <= r.x2 + m && p.z >= r.z1 - m && p.z <= r.z2 + m;
 function path(a, b) { // through a door they share, if there is one
   for (const d of L.doors) {
-    const w = L.walls.find((x) => x.id === d.wall), p = w && { x: w.x1 + (w.x2 - w.x1) * d.t, z: w.z1 + (w.z2 - w.z1) * d.t };
-    if (p && inside(a, p) && inside(b, p)) return [centre(a), p, centre(b)];
+    const p = doorPoint(L, d);
+    if (p && inside(a, p, 0.35) && inside(b, p, 0.35)) return [centre(a), p, centre(b)];
   }
   return [centre(a), centre(b)];
 }
@@ -119,18 +126,25 @@ async function askMoves() {
 }
 
 // The layout to show; called whenever the Map loads it.
-export function setHouseLayout(layout) {
-  L = layout;
+export function setHouseLayout(layout, utils = U) {
+  L = layout; U = utils;
   if (sc) sc.drawn = false;
   noMoves = false; seen = null;
   update().then(() => { lights(); steps(); });
 }
 
+// Utility layers, the tapped line and the way changed on the Map.
+export function setHouseUtils(utils) {
+  U = utils;
+  if (place === 'map') paint();
+}
+export const onUtilTap = (fn) => { tapped = fn; };
+
 // On the Map: drag to turn around the house, pinch or scroll to zoom.
 function mapControls() {
   const box = $('#mapGl'), pts = new Map();
-  let fromPinch = 0;
-  box.addEventListener('pointerdown', (e) => { box.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); fromPinch = 0; });
+  let fromPinch = 0, down = null;
+  box.addEventListener('pointerdown', (e) => { box.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); fromPinch = 0; down = pts.size === 1 ? { x: e.clientX, y: e.clientY } : null; });
   box.addEventListener('pointermove', (e) => {
     const p = pts.get(e.pointerId);
     if (!p || !sc) return;
@@ -144,7 +158,15 @@ function mapControls() {
     sc.orbit((p.x - e.clientX) * 0.008, (p.y - e.clientY) * 0.004);
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
   });
-  for (const ev of ['pointerup', 'pointercancel']) box.addEventListener(ev, (e) => pts.delete(e.pointerId));
+  for (const ev of ['pointerup', 'pointercancel']) box.addEventListener(ev, (e) => {
+    pts.delete(e.pointerId);
+    // A tap, not a drag: the utility line or point under it, if a layer is showing.
+    if (ev === 'pointerup' && down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 6 && sc && U.kinds.size) {
+      const id = sc.pick(e, L, U.kinds);
+      if (id) tapped(id);
+    }
+    down = null;
+  });
   box.addEventListener('wheel', (e) => { if (!sc) return; e.preventDefault(); sc.zoom(Math.exp(e.deltaY * 0.0015), e); }, { passive: false });
   box.addEventListener('dblclick', () => { if (sc && hasHouse()) sc.fit(bounds(), 0.6, false); });
 }
