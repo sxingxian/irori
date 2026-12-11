@@ -14,14 +14,17 @@ const HOME = {
   walls: [{ id: 'wa', x1: 0, z1: 0, x2: 6, z2: 0 }, { id: 'wb', x1: 6, z1: 0, x2: 6, z2: 5.004 }],
   rooms: [{ id: 'ra', name: ' Living room ', area: 'living_room', x1: 0, z1: 0, x2: 6, z2: 5 }],
   doors: [{ id: 'da', wall: 'wb', t: 0.5, w: 0.9 }],
+  runs: [{ id: 'ua', L: 'water', name: 'Cold water main', spec: '20 mm PPR', feeds: 'Kitchen', src: 'drawing', pts: [[0, 0.3], [5.999, 0.3]] }],
+  points: [{ id: 'pa', L: 'water', name: 'Main stop valve', shut: true, where: 'Under the sink', x: 0.3, z: 0.3 }],
   furn: [{ id: 'fa', t: 'sofa', x: 3, z: 4.3, r: 0, m: 'floor' }, { id: 'fb', t: 'aircon', x: 3, z: 0.2, r: 2, m: 'wall' }],
   plan: { scale: 0.01, x: 0, z: 0, opacity: 0.5 },
 };
 
 test('a layout is taken only as walls, rooms and doors in range', () => {
   const c = cleanLayout({ ...HOME, extra: '<script>' });
-  assert.deepEqual(Object.keys(c), ['walls', 'rooms', 'doors', 'furn', 'plan']);
+  assert.deepEqual(Object.keys(c), ['walls', 'rooms', 'doors', 'furn', 'runs', 'points', 'plan']);
   assert.deepEqual(cleanLayout({ ...HOME, furn: undefined }).furn, [], 'saved before furniture');
+  assert.deepEqual(c.runs[0].pts, [[0, 0.3], [6, 0.3]]);
   assert.equal(c.walls[1].z2, 5, 'to the centimetre');
   assert.equal(c.rooms[0].name, 'Living room');
   const bad = [
@@ -41,6 +44,14 @@ test('a layout is taken only as walls, rooms and doors in range', () => {
     { ...HOME, furn: [{ ...HOME.furn[0], m: 'wall' }] }, // a sofa can't hang on a wall
     { ...HOME, furn: [{ ...HOME.furn[0], id: 'wa' }] }, // ids are shared with walls
     { ...HOME, furn: [{ ...HOME.furn[0], z: -1 }] },
+    { ...HOME, runs: [{ ...HOME.runs[0], L: 'sewer' }] },
+    { ...HOME, runs: [{ ...HOME.runs[0], pts: [[0, 0]] }] }, // a line needs two points
+    { ...HOME, runs: [{ ...HOME.runs[0], pts: [[0, 0], [1]] }] },
+    { ...HOME, runs: [{ ...HOME.runs[0], src: 'guess' }] },
+    { ...HOME, runs: [{ ...HOME.runs[0], spec: 'x'.repeat(121) }] },
+    { ...HOME, points: [{ ...HOME.points[0], shut: 'yes' }] },
+    { ...HOME, points: [{ ...HOME.points[0], name: ' ' }] },
+    { ...HOME, points: [{ ...HOME.points[0], id: 'ua' }] },
   ];
   for (const [i, b] of bad.entries()) assert.equal(cleanLayout(b), null, `case ${i}`);
 });

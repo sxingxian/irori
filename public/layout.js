@@ -1,23 +1,26 @@
 import { $, api, esc, toast, askPin, MESSAGES, photoData } from './ui.js';
 import { CAT, GROUPS, MOUNTS, mountsOf, extent, wallSnap } from './furniture.js';
 import { setHouseLayout } from './house.js';
+import { UL, SOURCES } from './utilities.js';
 
 /* The Map: the home's floor plan seen from above, and the layout editor where an admin draws it.
    Everything is in metres; the SVG's viewBox does the zooming. The hub validates whatever is saved. */
 
 const SNAP = 0.1, END_SNAP = 0.3, HIT = 0.3, DOOR_WIDTHS = [0.7, 0.8, 0.9, 1.2];
-const TOOLS = [['select', 'Select', 'V'], ['walls', 'Wall', 'W'], ['rooms', 'Room', 'R'], ['door', 'Door', 'D'], ['furn', 'Furniture', 'F'], ['plan', 'Floor plan', 'P']];
+const TOOLS = [['select', 'Select', 'V'], ['walls', 'Wall', 'W'], ['rooms', 'Room', 'R'], ['door', 'Door', 'D'], ['furn', 'Furniture', 'F'], ['util', 'Utility', 'U'], ['plan', 'Floor plan', 'P']];
+const ALL_UTILS = new Set(Object.keys(UL));
 const ICON = {
   select: '<path d="M5 3l14 7-6.5 2L10 19z"/>', walls: '<circle cx="5" cy="19" r="2"/><circle cx="19" cy="5" r="2"/><path d="M6.5 17.5l11-11"/>',
   rooms: '<rect x="4" y="4" width="16" height="16" rx="1.5"/><path d="M4 12h7v8"/>', door: '<path d="M3 20h18"/><path d="M6 20V5"/><path d="M6 5a14 14 0 0 1 13 15"/>',
   furn: '<path d="M5 11V8a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v3"/><path d="M3 11h18v5H3z"/><path d="M5 16v2M19 16v2"/>',
+  util: '<path d="M3 7h6v10h6V7h6"/><circle cx="3" cy="7" r="1.2"/><circle cx="21" cy="7" r="1.2"/>',
   plan: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 15l5-5 5 5 3-3 5 5"/>', undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/>',
   redo: '<path d="M15 14l5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/>', fit: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>', done: '<path d="M5 12l5 5 9-10"/>',
 };
 const icon = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[k]}</svg>`;
 
-const EMPTY = { walls: [], rooms: [], doors: [], furn: [], plan: null };
+const EMPTY = { walls: [], rooms: [], doors: [], furn: [], runs: [], points: [], plan: null };
 let saved = { layout: EMPTY, version: 0, image: null };
 let role = 'household', imgSize = null;
 
@@ -37,7 +40,7 @@ function onWall(w, x, z) {
 
 /* ---------- drawing (shared by the Map and the editor) */
 
-function draw(svg, L, { sel = null, grid = false, image = null, preview = '' } = {}) {
+function draw(svg, L, { sel = null, grid = false, image = null, preview = '', utils = null } = {}) {
   const doorsOn = (w) => L.doors.filter((d) => d.wall === w.id).sort((a, b) => a.t - b.t);
   const wallSvg = L.walls.map((w) => {
     const l = len(w), ux = (w.x2 - w.x1) / l, uz = (w.z2 - w.z1) / l;
@@ -56,7 +59,11 @@ function draw(svg, L, { sel = null, grid = false, image = null, preview = '' } =
     <text x="${(r.x1 + r.x2) / 2}" y="${(r.z1 + r.z2) / 2}">${esc(r.name)}</text></g>`).join('');
   const furnSvg = L.furn.map((f) => { const [hw, hd] = extent(f); return `<rect class="m-${f.m}${sel === f.id ? ' sel' : ''}" x="${f.x - hw}" y="${f.z - hd}" width="${hw * 2}" height="${hd * 2}" rx=".04"/>`; }).join('');
   const img = image && L.plan && imgSize ? `<image href="/api/layout/image?v=${Number(image)}" x="${L.plan.x}" y="${L.plan.z}" width="${imgSize[0] * L.plan.scale}" height="${imgSize[1] * L.plan.scale}" opacity="${L.plan.opacity}" preserveAspectRatio="none"/>` : '';
-  svg.innerHTML = `${grid ? '<defs><pattern id="g1" width="1" height="1" patternUnits="userSpaceOnUse"><path d="M1 0H0V1"/></pattern></defs><rect class="grid" x="-50" y="-50" width="200" height="200" fill="url(#g1)"/>' : ''}${img}<g class="rooms">${roomSvg}</g><g class="furn">${furnSvg}</g><g class="walls">${wallSvg}</g><g class="pre">${preview}</g>`;
+  svg.innerHTML = `${grid ? '<defs><pattern id="g1" width="1" height="1" patternUnits="userSpaceOnUse"><path d="M1 0H0V1"/></pattern></defs><rect class="grid" x="-50" y="-50" width="200" height="200" fill="url(#g1)"/>' : ''}${img}<g class="rooms">${roomSvg}</g><g class="furn">${furnSvg}</g><g class="walls">${wallSvg}</g>${utils ? utilSvg(L, utils, sel) : ''}<g class="pre">${preview}</g>`;
+}
+function utilSvg(L, kinds, sel) {
+  return `<g class="utils">${L.runs.filter((u) => kinds.has(u.L)).map((u) => `<polyline class="k-${u.L} ${u.src}${sel === u.id ? ' sel' : ''}" points="${u.pts.map((q) => q.join(',')).join(' ')}"/>`).join('')}`
+    + `${L.points.filter((p) => kinds.has(p.L)).map((p) => `<circle class="k-${p.L}${p.shut ? ' shut' : ''}${sel === p.id ? ' sel' : ''}" cx="${p.x}" cy="${p.z}" r=".12"/>`).join('')}</g>`;
 }
 
 function bounds(L) {
@@ -118,7 +125,7 @@ function svgView() {
   const world = (e) => { const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY; const p = pt.matrixTransform(svg.getScreenCTM().inverse()); return { x: p.x, z: p.y }; };
   const box = () => svg.getAttribute('viewBox').split(' ').map(Number);
   return {
-    draw: (L, o) => draw(svg, L, { sel: o.sel, grid: true, image: o.image, preview: preview() }),
+    draw: (L, o) => draw(svg, L, { sel: o.sel, grid: true, image: o.image, preview: preview(), utils: o.utils }),
     world,
     zoom(f, e) { const c = world(e), [x, z, w, h] = box(), nw = Math.min(160, Math.max(2, w * f)), k = nw / w; svg.setAttribute('viewBox', `${c.x - (c.x - x) * k} ${c.z - (c.z - z) * k} ${nw} ${h * k}`); },
     pan(dx, dz) { const [x, z, w, h] = box(); svg.setAttribute('viewBox', `${x - dx} ${z - dz} ${w} ${h}`); },
@@ -152,7 +159,7 @@ async function openEditor() {
   if (c.status !== 200) return toast(MESSAGES[c.error] ?? 'That did not work. Try again.');
   await load();
   if (saved.image) await loadImageSize();
-  ed = { L: structuredClone(saved.layout), version: saved.version, image: saved.image, tool: saved.layout.walls.length || saved.image ? 'select' : 'plan', sel: null, undo: [], redo: [], chain: null, areas: c.areas, doorW: 0.9, cal: null, dirty: false, hover: null, arm: null };
+  ed = { L: structuredClone(saved.layout), version: saved.version, image: saved.image, tool: saved.layout.walls.length || saved.image ? 'select' : 'plan', sel: null, undo: [], redo: [], chain: null, areas: c.areas, doorW: 0.9, cal: null, dirty: false, hover: null, arm: null, uKind: 'water', uMode: 'line', uChain: null };
   $('#editor').hidden = false;
   document.body.classList.add('editing');
   v ??= await glView();
@@ -188,8 +195,8 @@ function step(from, to) {
   render();
 }
 
-const find = (id) => id && (ed.L.walls.find((x) => x.id === id) ?? ed.L.rooms.find((x) => x.id === id) ?? ed.L.doors.find((x) => x.id === id) ?? ed.L.furn.find((x) => x.id === id));
-const kind = (id) => ({ w: 'wall', r: 'room', d: 'door', f: 'furn' })[id?.[0]] ?? null;
+const find = (id) => id && (ed.L.walls.find((x) => x.id === id) ?? ed.L.rooms.find((x) => x.id === id) ?? ed.L.doors.find((x) => x.id === id) ?? ed.L.furn.find((x) => x.id === id) ?? ed.L.runs.find((x) => x.id === id) ?? ed.L.points.find((x) => x.id === id));
+const kind = (id) => ({ w: 'wall', r: 'room', d: 'door', f: 'furn', u: 'run', p: 'point' })[id?.[0]] ?? null;
 
 function preview() {
   const p = ed.hover;
@@ -203,7 +210,7 @@ function preview() {
 }
 
 // While the pointer moves only the drawing changes; the side panel keeps its focus and typing.
-const plan = () => v.draw(ed.L, { sel: ed.sel, image: ed.image, imgSize, chain: ed.chain, hover: ed.hover, rect: ed.drag?.rect, cal: ed.cal?.pts ?? [], tool: ed.tool });
+const plan = () => v.draw(ed.L, { sel: ed.sel, image: ed.image, imgSize, chain: ed.chain, hover: ed.hover, rect: ed.drag?.rect, cal: ed.cal?.pts ?? [], tool: ed.tool, utils: ed.tool === 'util' ? ALL_UTILS : null });
 function render() {
   if (!ed) return;
   plan();
@@ -221,6 +228,7 @@ function side() {
   const del = (what) => `<div class="acts"><button class="pill" type="button" data-ed="remove">Remove ${what}</button></div>`;
   let h = `<h2>${TOOLS.find((t) => t[0] === ed.tool)[1]}</h2>`;
   if (ed.tool === 'furn') return h + (s && k === 'furn' ? furnSide(s) : '') + catalogue();
+  if (ed.tool === 'util') return h + utilSide(s);
   if (s && k === 'furn') {
     h += furnSide(s);
   } else if (s && k === 'room') {
@@ -233,7 +241,7 @@ function side() {
   } else if (s && k === 'door') {
     h += `<h3>Width (cm)</h3><div class="tabs" role="group" aria-label="Door width in centimetres">${DOOR_WIDTHS.map((v) => `<button class="pill" type="button" data-doorw="${v}" aria-pressed="${s.w === v}">${v * 100}</button>`).join('')}</div>${del('door')}`;
   } else if (ed.tool === 'select') {
-    h += '<p class="meta">Tap a wall, room, door or piece of furniture to change it, then drag to move it. Drag empty space to move around; pinch or scroll to zoom.</p><p class="meta keys">V W R D F P switch tools · Delete removes · arrows nudge · Esc stops</p>';
+    h += '<p class="meta">Tap a wall, room, door or piece of furniture to change it, then drag to move it. Drag empty space to move around; pinch or scroll to zoom.</p><p class="meta keys">V W R D F U P switch tools · Delete removes · arrows nudge · Esc stops</p>';
   } else if (ed.tool === 'walls') {
     h += ed.chain
       ? `<p class="meta">Tap the next corner, or type the next wall’s length and press Enter. It goes towards your pointer.</p><label class="lbl" for="wNext">Next wall (m)</label><input class="f num" id="wNext" inputmode="decimal" placeholder="3.2"><div class="acts"><button class="pill" type="button" data-ed="endChain">Finish walls</button></div>`
@@ -270,6 +278,72 @@ function catalogue() {
       : `Tap where the ${a.name.toLowerCase()} goes. Keep tapping to add more; Esc stops.`;
   return `<p class="meta">${esc(hint)}</p>${GROUPS.map((g, i) => `<h3>${g}</h3><div class="chips">${Object.entries(CAT).filter(([, c]) => c.g === i)
     .map(([k, c]) => `<button class="pill chip" type="button" data-arm="${k}" aria-pressed="${ed.arm === k}">${esc(c.name)}</button>`).join('')}</div>`).join('')}`;
+}
+
+/* utilities: lines drawn corner by corner, and points such as shut-offs */
+
+// A line or point under the pointer, points first.
+function hitUtil(p) {
+  const pt = ed.L.points.find((q) => Math.hypot(q.x - p.x, q.z - p.z) < 0.3);
+  if (pt) return pt.id;
+  let best = null;
+  for (const u of ed.L.runs) for (let i = 1; i < u.pts.length; i++) {
+    const w = { x1: u.pts[i - 1][0], z1: u.pts[i - 1][1], x2: u.pts[i][0], z2: u.pts[i][1] };
+    if (len(w) < 0.01) continue;
+    const d = onWall(w, p.x, p.z).d;
+    if (d < 0.25 && (!best || d < best.d)) best = { id: u.id, d };
+  }
+  return best?.id ?? null;
+}
+function shift(s, o, dx, dz) {
+  if (s.pts) s.pts = o.pts.map(([x, z]) => [r2(clamp(x + dx)), r2(clamp(z + dz))]);
+  else { s.x = r2(clamp(o.x + dx)); s.z = r2(clamp(o.z + dz)); }
+}
+function utilTap(p) {
+  const k = ed.uKind;
+  if (ed.uMode === 'point') {
+    const q = snapped(p), pt = { id: uid('p'), L: k, name: UL[k].point, shut: ['water', 'power', 'gas'].includes(k), where: '', x: q.x, z: q.z };
+    return change(() => { ed.L.points.push(pt); ed.sel = pt.id; });
+  }
+  const run = ed.L.runs.find((u) => u.id === ed.uChain), last = run?.pts.at(-1), q = snapped(p, last && { x: last[0], z: last[1] });
+  if (run && Math.hypot(q.x - last[0], q.z - last[1]) < 0.05) return endLine(); // the same point twice ends it
+  if (run && run.pts.length >= 60) { toast('A line can have up to 60 corners. Start a new one.'); return endLine(); }
+  change(() => {
+    if (run) run.pts.push([q.x, q.z]);
+    else { const u = { id: uid('u'), L: k, name: `New ${UL[k].n.toLowerCase()} line`, spec: '', feeds: '', src: 'estimated', pts: [[q.x, q.z]] }; ed.L.runs.push(u); ed.uChain = u.id; }
+    ed.sel = ed.uChain;
+  });
+}
+// A line being drawn ends here; one with a single point is dropped (a line needs two).
+function endLine() {
+  if (!ed?.uChain) return;
+  const run = ed.L.runs.find((u) => u.id === ed.uChain);
+  ed.uChain = null;
+  if (run && run.pts.length < 2) { ed.L.runs = ed.L.runs.filter((u) => u !== run); if (ed.sel === run.id) ed.sel = null; }
+  render();
+}
+const swatch = (k) => `<i class="lyk k-${k}"></i>`; // colours by class: the page's CSP allows no inline styles
+function utilSide(s) {
+  const k = kind(s?.id);
+  let h = '';
+  if (k === 'run') {
+    h += `<h3>${swatch(s.L)}${UL[s.L].n} line</h3>
+      <label class="lbl" for="uName">Name</label><input class="f" id="uName" maxlength="40" value="${esc(s.name)}">
+      <label class="lbl" for="uSpec">What it is</label><input class="f" id="uSpec" maxlength="120" placeholder="20 mm PPR pipe, in the floor screed" value="${esc(s.spec)}">
+      <label class="lbl" for="uFeeds">What it feeds</label><input class="f" id="uFeeds" maxlength="120" placeholder="Kitchen sink and washer" value="${esc(s.feeds)}">
+      <h3>How sure</h3><div class="tabs" role="group" aria-label="How sure">${Object.entries(SOURCES).map(([v, n]) => `<button class="pill" type="button" data-usrc="${v}" aria-pressed="${s.src === v}" title="${n}">${n.split(',')[0].replace('From the renovation drawing', 'Drawing').replace('Checked on site', 'Checked')}</button>`).join('')}</div>
+      <p class="meta">${s.pts.length} corners${ed.uChain === s.id ? ' · tap the next corner' : ''}.</p>
+      <div class="acts">${ed.uChain === s.id ? '<button class="pill solid" type="button" data-ed="endLine">Finish line</button>' : ''}<button class="pill" type="button" data-ed="remove">Remove</button></div>`;
+  } else if (k === 'point') {
+    h += `<h3>${swatch(s.L)}${UL[s.L].n} point</h3>
+      <label class="lbl" for="uName">Name</label><input class="f" id="uName" maxlength="40" value="${esc(s.name)}">
+      <label class="lbl" for="uWhere">Where to find it</label><input class="f" id="uWhere" maxlength="160" placeholder="Under the sink. Turn it clockwise to close" value="${esc(s.where)}">
+      <div class="tabs" role="group" aria-label="Kind of point"><button class="pill" type="button" data-ushut="1" aria-pressed="${s.shut}">Shut-off</button><button class="pill" type="button" data-ushut="0" aria-pressed="${!s.shut}">Other</button></div>
+      <div class="acts"><button class="pill" type="button" data-ed="remove">Remove</button></div>`;
+  }
+  return `${h}<h3>Adding</h3><div class="tabs" role="group" aria-label="Adding"><button class="pill" type="button" data-umode="line" aria-pressed="${ed.uMode === 'line'}">Lines</button><button class="pill" type="button" data-umode="point" aria-pressed="${ed.uMode === 'point'}">Shut-offs and points</button></div>
+    <div class="chips">${Object.entries(UL).map(([key, l]) => `<button class="pill chip" type="button" data-ukind="${key}" aria-pressed="${ed.uKind === key}">${swatch(key)}${l.n}</button>`).join('')}</div>
+    <p class="meta">${ed.uMode === 'line' ? 'Tap along the walls corner by corner; tap the last corner again to finish. Tap a line to change it, or drag it.' : 'Tap where it is: a stop valve, the breaker board, the gas valve.'} Lines show through walls.</p>`;
 }
 
 /* pointer: world coordinates, snapping, hit tests */
@@ -333,8 +407,10 @@ function down(e) {
   const p = world(e);
   const onFurn = ed.tool === 'furn' && !ed.arm && hitFurn(p); // with a piece picked, every tap places one
   if (ed.tool === 'furn' && !onFurn) { ed.drag = ed.arm ? { place: true } : { pan: p }; if (!ed.arm && ed.sel) { ed.sel = null; render(); } return; }
-  if (ed.tool === 'select' || onFurn) {
-    const id = onFurn || hit(p);
+  const onUtil = ed.tool === 'util' && !ed.uChain && hitUtil(p);
+  if (ed.tool === 'util' && !onUtil) { ed.drag = { upt: p }; return; }
+  if (ed.tool === 'select' || onFurn || onUtil) {
+    const id = onFurn || onUtil || hit(p);
     ed.sel = id;
     const s = find(id);
     ed.drag = s ? { move: id, start: p, before: JSON.stringify(ed.L), orig: structuredClone(s) } : { pan: p };
@@ -362,7 +438,8 @@ function move(e) {
   if (g?.pan) { v.pan(p.x - g.pan.x, p.z - g.pan.z); return; }
   if (g?.move) {
     const s = find(g.move), dx = snap(p.x - g.start.x), dz = snap(p.z - g.start.z), o = g.orig;
-    if (kind(g.move) === 'furn') { const at = { ...s, x: r2(clamp(o.x + dx)), z: r2(clamp(o.z + dz)) }; if (wallSnap(at, ed.L.walls)) Object.assign(s, at); }
+    if (['run', 'point'].includes(kind(g.move))) shift(s, o, dx, dz);
+    else if (kind(g.move) === 'furn') { const at = { ...s, x: r2(clamp(o.x + dx)), z: r2(clamp(o.z + dz)) }; if (wallSnap(at, ed.L.walls)) Object.assign(s, at); }
     else if (kind(g.move) === 'door') { const w = ed.L.walls.find((x) => x.id === s.wall), half = s.w / 2 / len(w); s.t = Math.min(1 - half, Math.max(half, onWall(w, p.x, p.z).t)); }
     else for (const k of ['x1', 'x2']) s[k] = r2(clamp(o[k] + dx));
     if (['wall', 'room'].includes(kind(g.move))) for (const k of ['z1', 'z2']) s[k] = r2(clamp(o[k] + dz));
@@ -403,6 +480,7 @@ function up(e) {
     return;
   }
   if (g.door) addDoor(p);
+  if (g.upt) utilTap(p);
   if (g.place) place(p);
 }
 
@@ -415,6 +493,7 @@ function place(p) {
 /* the side panel and the bar */
 
 async function save() {
+  endLine();
   const r = await adminCall('PUT', '/api/layout', { layout: ed.L, version: ed.version });
   if (!r) return;
   if (r.error === 'changed') return toast('Someone else saved the layout while you were editing. Cancel to see theirs.');
@@ -451,6 +530,8 @@ function sideAction(a, el) {
       if (k === 'room') ed.L.rooms = ed.L.rooms.filter((x) => x.id !== s.id);
       if (k === 'door') ed.L.doors = ed.L.doors.filter((x) => x.id !== s.id);
       if (k === 'furn') ed.L.furn = ed.L.furn.filter((x) => x.id !== s.id);
+      if (k === 'run') ed.L.runs = ed.L.runs.filter((x) => x.id !== s.id);
+      if (k === 'point') ed.L.points = ed.L.points.filter((x) => x.id !== s.id);
       ed.sel = null;
     });
   }
@@ -461,6 +542,7 @@ function sideAction(a, el) {
     change(() => { ed.L.furn.push(n); ed.sel = n.id; });
   }
   if (a === 'endChain') { ed.chain = null; ed.hover = null; render(); }
+  if (a === 'endLine') endLine();
   if (a === 'pickPlan') $('#planFile').click();
   if (a === 'dropPlan') {
     if (!el.dataset.armed) { el.dataset.armed = '1'; el.textContent = 'Press again to remove'; return; }
@@ -492,6 +574,12 @@ function fieldChange(el) {
     const l = len(s);
     change(() => { s.x2 = r2(clamp(s.x1 + (s.x2 - s.x1) / l * v)); s.z2 = r2(clamp(s.z1 + (s.z2 - s.z1) / l * v)); });
   }
+  for (const [id, key, n] of [['uName', 'name', 40], ['uSpec', 'spec', 120], ['uFeeds', 'feeds', 120], ['uWhere', 'where', 160]]) {
+    if (el.id !== id || !s) continue;
+    const val = el.value.trim().slice(0, n);
+    if (key === 'name' && !val) { toast('Give it a name.'); el.value = s.name; continue; }
+    if (val !== s[key]) change(() => { s[key] = val; });
+  }
   if (el.id === 'planOp' && ed.L.plan) change(() => { ed.L.plan.opacity = Math.round(v * 100) / 100; });
 }
 
@@ -508,7 +596,7 @@ function typedWall(v) {
   $('#wNext')?.focus();
 }
 
-function setTool(k) { ed.tool = k; ed.chain = null; ed.cal = null; ed.hover = null; ed.arm = null; if (k !== 'select') ed.sel = null; render(); }
+function setTool(k) { endLine(); ed.tool = k; ed.chain = null; ed.cal = null; ed.hover = null; ed.arm = null; if (k !== 'select') ed.sel = null; render(); }
 
 function cancel(btn) {
   if (ed.dirty && !btn?.dataset.armed) { if (btn) { btn.dataset.armed = '1'; btn.querySelector('span').textContent = 'Discard?'; } return; }
@@ -542,6 +630,11 @@ export function startLayout(live) {
     if (w) { const s = find(ed.sel), l = len(ed.L.walls.find((x) => x.id === s.wall)); if (l < Number(w) + 0.1) return toast('That wall is too short for this door.'); change(() => { s.w = Number(w); }); }
     if (nw) { ed.doorW = Number(nw); render(); }
     if (pk) { ed.tool = 'select'; ed.sel = pk; render(); }
+    const ut = e.target.closest('[data-ukind],[data-umode],[data-usrc],[data-ushut]')?.dataset;
+    if (ut?.ukind) { endLine(); ed.uKind = ut.ukind; ed.sel = null; render(); }
+    if (ut?.umode) { endLine(); ed.uMode = ut.umode; render(); }
+    if (ut?.usrc) { const s = find(ed.sel); change(() => { s.src = ut.usrc; }); }
+    if (ut?.ushut) { const s = find(ed.sel); change(() => { s.shut = ut.ushut === '1'; }); }
     const arm = e.target.closest('[data-arm]')?.dataset.arm, mt = e.target.closest('[data-mount]')?.dataset.mount;
     if (arm) { ed.arm = ed.arm === arm ? null : arm; ed.sel = null; render(); }
     if (mt) {
@@ -555,14 +648,15 @@ export function startLayout(live) {
   $('#planFile').addEventListener('change', pickPlan);
   document.addEventListener('keydown', (e) => {
     if (!ed || e.target.closest('input,select,textarea')) return;
-    const keyTool = { v: 'select', w: 'walls', r: 'rooms', d: 'door', f: 'furn', p: 'plan' }[e.key.toLowerCase()];
+    const keyTool = { v: 'select', w: 'walls', r: 'rooms', d: 'door', f: 'furn', u: 'util', p: 'plan' }[e.key.toLowerCase()];
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); return e.shiftKey ? step(ed.redo, ed.undo) : step(ed.undo, ed.redo); }
     if (keyTool && !e.ctrlKey && !e.metaKey) return setTool(keyTool);
-    if (e.key === 'Escape') { ed.chain = null; ed.cal = null; ed.sel = null; ed.hover = null; ed.arm = null; return render(); }
+    if (e.key === 'Escape') { endLine(); ed.chain = null; ed.cal = null; ed.sel = null; ed.hover = null; ed.arm = null; return render(); }
     if ((e.key === 'Delete' || e.key === 'Backspace') && ed.sel) return sideAction('remove');
     const nudge = { ArrowLeft: [-SNAP, 0], ArrowRight: [SNAP, 0], ArrowUp: [0, -SNAP], ArrowDown: [0, SNAP] }[e.key];
     const s = find(ed.sel);
-    if (nudge && s && kind(s.id) === 'furn') {
+    if (nudge && s && ['run', 'point'].includes(kind(s.id))) { e.preventDefault(); change(() => shift(s, structuredClone(s), nudge[0], nudge[1])); }
+    else if (nudge && s && kind(s.id) === 'furn') {
       e.preventDefault();
       const at = { ...s, x: r2(clamp(s.x + nudge[0])), z: r2(clamp(s.z + nudge[1])) };
       if (wallSnap(at, ed.L.walls)) change(() => Object.assign(s, at));
