@@ -37,7 +37,7 @@ const noteLinks = createNoteLinks(db, vault);
 const syncAll = async () => { await links.syncAll(); await listLinks.syncAll(); await noteLinks.syncAll(); };
 setTimeout(syncAll, 10_000).unref();
 setInterval(syncAll, SYNC_MS).unref();
-const server = createHub({ db, weather, vault, links, listLinks, noteLinks, publicDir: fileURLToPath(new URL('../public', import.meta.url)), allowedHosts });
+const server = createHub({ db, weather, vault, links, listLinks, noteLinks, publicDir: fileURLToPath(new URL('../public', import.meta.url)), allowedHosts, receiptsDir: join(dataDir, 'receipts') });
 server.listen(port, bind, () => console.log(`irori hub on http://${bind}:${port}`));
 
 for (const signal of ['SIGINT', 'SIGTERM']) {

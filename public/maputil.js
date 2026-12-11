@@ -65,7 +65,7 @@ export function tap({ id, at }) {
 
 /* ---------- an upkeep item on the Map: its spot, its photo, and the way there */
 
-const MSG = { ...MESSAGES, outside: 'Tap inside a room.', bad_text: 'Say where in up to 80 characters.', bad_photo: 'That photo couldn’t be used. Try a JPEG.', not_allowed: 'Only admins and adults can change Upkeep.', not_found: 'That item is gone. It may have been removed on another screen.' };
+const MSG = { ...MESSAGES, too_many: 'Two receipts is the most an item keeps. Remove one first.', no_storage: 'This hub has no folder for receipts. Check its install.', vault_locked: 'The hub’s key is missing, so receipts can’t be opened. See Settings, Security.', outside: 'Tap inside a room.', bad_text: 'Say where in up to 80 characters.', bad_photo: 'That photo couldn’t be used. Try a JPEG.', not_allowed: 'Only admins and adults can change Upkeep.', not_found: 'That item is gone. It may have been removed on another screen.' };
 export async function showItem(id) {
   const r = await api('GET', `/api/upkeep/${Number(id)}`);
   if (r.status !== 200) return toast(MSG[r.error] ?? 'That didn’t open. Try again.');
@@ -100,7 +100,7 @@ function itemView() {
     + (x.photo ? `<button class="pill ib" type="button" data-photo="remove" aria-label="Remove photo" title="Remove photo">${BIN}</button>` : '') + '</div>' : '';
   const r = has && routeTo(L, fromRoom(), { ...x.spot, name: x.name, where: x.where });
   return head + (has ? `<div class="r"><div class="txt">Where<small>${esc(x.where || `In the ${x.roomName ?? 'house'}`)}</small></div></div>` : `<div class="r"><div class="txt">No spot yet<small>${canChange ? 'Place it on the map so everyone can find it.' : 'An admin or an adult can place it on the map.'}</small></div></div>`)
-    + acts + contactView(x)
+    + acts + contactView(x) + receiptsView(x)
     + (has ? `<h3>How to get there</h3><label class="lbl" for="uFrom">Where are you?</label><select class="f" id="uFrom"><option value="">Pick a room</option>${rooms.map((o) => `<option value="${o.id}"${o.id === fromRoom() ? ' selected' : ''}>${esc(o.name)}</option>`).join('')}</select>`
       + (r ? `<ol class="dirs">${r.steps.map((t) => `<li>${esc(t)}</li>`).join('')}</ol><p class="meta num">${r.ok ? `About ${Math.max(1, Math.round(r.m))} m, ${Math.max(5, Math.ceil(r.m / 1.2 / 5) * 5)} seconds’ walk.` : 'No doorway on the map joins these rooms yet, so the line is drawn straight.'}</p>` : '') : '');
 }
@@ -118,6 +118,7 @@ function contactView(x) {
 }
 function bigCode(what) {
   const x = item;
+  $('#qrBigImg').classList.remove('photo'); $('#qrNote').hidden = false; $('#qrRemove').hidden = true;
   $('#qrT').textContent = what === 'tel' ? `Call ${x.who || x.tel}` : `Open ${x.host}`;
   $('#qrBigImg').src = `/api/upkeep/${x.id}/qr/${what}?v=${encodeURIComponent(what === 'tel' ? x.tel : x.link)}`;
   $('#qrBigImg').alt = what === 'tel' ? `QR code to call ${x.tel}` : `QR code for ${x.link}`;
@@ -125,7 +126,50 @@ function bigCode(what) {
   $('#qrSheet').hidden = false;
   $('#qrClose').focus();
 }
-function closeCode() { if ($('#qrSheet').hidden) return; $('#qrSheet').hidden = true; $('#app').inert = false; }
+function closeCode() { if ($('#qrSheet').hidden) return; $('#qrSheet').hidden = true; $('#app').inert = false; $('#qrBigImg').removeAttribute('src'); viewing = null; }
+
+// Receipts: admins and adults only (the hub sends none to anyone else). Two per item; photos only.
+let viewing = null;
+const addedFmt = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: '2-digit' });
+function receiptsView(x) {
+  if (!x.receipts) return '';
+  const full = x.receipts.length >= 2;
+  return `<h3>Receipts</h3>${x.receipts.length ? x.receipts.map((r, n) => `<div class="qr"><button class="qrimg rthumb" type="button" data-rview="${r.id}" aria-label="View receipt ${n + 1}"><img src="/api/upkeep/${x.id}/receipts/${r.id}" alt=""></button><div class="txt">Receipt ${n + 1}<small class="num">Added ${addedFmt.format(r.added)}</small></div><button class="pill" type="button" data-rview="${r.id}">View</button></div>`).join('')
+    : '<p class="meta">No receipts yet. Add a photo of the receipt for warranty claims.</p>'}`
+    + (full ? '' : `<div class="acts tight lyall"><button class="pill" type="button" data-radd="cam">${CAMERA}Take photo</button><button class="pill" type="button" data-radd="file">Choose photo</button></div>`)
+    + `<p class="meta">${full ? 'Two receipts is the most an item keeps. Remove one to add another.' : 'JPG, PNG or WebP, up to 2 per item. Big photos are shrunk to fit 5 MB. Only admins and adults see them.'}</p>`;
+}
+function viewReceipt(rid) {
+  const n = item.receipts.findIndex((r) => r.id === rid);
+  if (n < 0) return;
+  viewing = rid;
+  $('#qrT').textContent = `Receipt ${n + 1}: ${item.name}`;
+  $('#qrBigImg').src = `/api/upkeep/${item.id}/receipts/${rid}`;
+  $('#qrBigImg').alt = `Receipt ${n + 1} for ${item.name}`;
+  $('#qrBigImg').classList.add('photo');
+  $('#qrNote').hidden = true;
+  $('#qrRemove').hidden = false;
+  $('#app').inert = true;
+  $('#qrSheet').hidden = false;
+  $('#qrClose').focus();
+}
+async function removeReceipt() {
+  if (!viewing || !item) return;
+  const r = await api('DELETE', `/api/upkeep/${item.id}/receipts/${viewing}`);
+  if (r.status !== 200) return toast(MSG[r.error] ?? 'That didn’t work. Try again.');
+  item = r.item; closeCode(); toast('Receipt removed.');
+  redraw();
+}
+async function addReceipt(file) {
+  if (!file || !item) return;
+  if (file.type && !/^image\/(jpeg|png|webp)$/.test(file.type)) return toast('Use a JPG, PNG or WebP photo.');
+  const data = await photoData(file, 2000, 5 * 1024 * 1024);
+  if (!data) return;
+  const r = await api('POST', `/api/upkeep/${item.id}/receipts`, { data });
+  if (r.status !== 201) return toast(MSG[r.error] ?? 'That receipt didn’t save. Try again.');
+  item = r.item; toast('Receipt added.');
+  redraw();
+}
 
 async function itemAction(t) {
   const d = t.dataset;
@@ -229,6 +273,13 @@ export function startMapUtils(onChange, live) {
   const file = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', id: 'upPhotoFile', hidden: true });
   file.addEventListener('change', () => { const f = file.files[0]; file.value = ''; addPhoto(f); });
   document.body.append(file);
+  for (const [id, accept, capture] of [['upReceiptCam', 'image/*', 'environment'], ['upReceiptFile', 'image/jpeg,image/png,image/webp', null]]) {
+    const input = Object.assign(document.createElement('input'), { type: 'file', accept, id, hidden: true });
+    if (capture) input.setAttribute('capture', capture);
+    input.addEventListener('change', () => { const f = input.files[0]; input.value = ''; addReceipt(f); });
+    document.body.append(input);
+  }
+  $('#qrRemove').addEventListener('click', removeReceipt);
   $('#qrClose').addEventListener('click', closeCode);
   $('#qrSheet').addEventListener('click', (e) => { if (e.target.id === 'qrSheet') closeCode(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeCode(); });
@@ -239,6 +290,10 @@ export function startMapUtils(onChange, live) {
     if (it) return itemAction(it);
     const big = e.target.closest('[data-qrbig]');
     if (big) return bigCode(big.dataset.qrbig);
+    const rv = e.target.closest('[data-rview]');
+    if (rv) return viewReceipt(rv.dataset.rview);
+    const ra = e.target.closest('[data-radd]');
+    if (ra) return $(ra.dataset.radd === 'cam' ? '#upReceiptCam' : '#upReceiptFile').click();
     const t = e.target.closest('[data-mt],[data-ly],[data-lyall],[data-uback],[data-usel],[data-ugo],[data-pg]');
     if (!t) return;
     const d = t.dataset;

@@ -10,6 +10,7 @@ import { createDisplay, decodeJpeg, PHOTO_MAX } from './display.js';
 import { createLayout } from './layout.js';
 import { createUpkeep } from './upkeep.js';
 import { qrSvg } from './qr.js';
+import { createReceipts, RECEIPT_MAX } from './receipts.js';
 import { homeClock } from './oauthdevice.js';
 import { markRead, noticesFor, notify, onNotice, rules, saveRules, unreadFor } from './notify.js';
 import { createServer } from 'node:http';
@@ -145,7 +146,7 @@ async function signedInPage(res, provider, q) {
 
 const MAX_STREAMS = 50; // open notice streams across all screens
 
-export function createHub({ db, weather, vault, links = createLinks(db, vault), listLinks = createListLinks(db, vault), noteLinks = createNoteLinks(db, vault), email, telegram, push, ha, publicDir, allowedHosts = [] }) {
+export function createHub({ db, weather, vault, links = createLinks(db, vault), listLinks = createListLinks(db, vault), noteLinks = createNoteLinks(db, vault), email, telegram, push, ha, publicDir, allowedHosts = [], receiptsDir = null }) {
   publicDir = resolve(publicDir);
   const passkeys = createPasskeys(db);
   const homeName = () => getSetting(db, 'home_name') ?? 'irori';
@@ -160,7 +161,9 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
   const layout = createLayout(db);
   const liveFns = new Set(); // open screens, told by name when something they show changes (people, display)
   const tell = (event) => { for (const fn of liveFns) fn(event); };
-  const upkeep = createUpkeep(db, { rooms: () => layout.read().layout.rooms, today: () => homeClock(Date.now(), HOME_TZ).day, tell: () => tell('upkeep') });
+  const receipts = createReceipts(db, vault, receiptsDir);
+  receipts.sweep();
+  const upkeep = createUpkeep(db, { rooms: () => layout.read().layout.rooms, today: () => homeClock(Date.now(), HOME_TZ).day, tell: () => tell('upkeep'), receipts });
   // Upkeep reminders: checked every hour, and a little after the hub starts.
   const reminders = [setTimeout(() => upkeep.remind(), 5000).unref(), setInterval(() => upkeep.remind(), 3600_000).unref()];
   ha.onChange((id) => { if (id && presence.changed(id)) tell('people'); });
@@ -410,9 +413,9 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
     }
 
     // Upkeep: everyone but guests sees it; admins and adults change it (src/upkeep.js). Changes are logged.
-    const upMatch = path.match(/^\/api\/upkeep(?:\/(\d{1,12})(\/done|\/spot|\/photo|\/qr\/tel|\/qr\/link)?)?$/);
+    const upMatch = path.match(/^\/api\/upkeep(?:\/(\d{1,12})(\/done|\/spot|\/photo|\/qr\/tel|\/qr\/link|\/receipts(?:\/[0-9a-f]{32})?)?)?$/);
     if (upMatch) {
-      const UP_STATUS = { not_allowed: 403, not_found: 404, too_many: 409, needs_day: 422 };
+      const UP_STATUS = { not_allowed: 403, not_found: 404, too_many: 409, needs_day: 422, no_storage: 503, vault_locked: 503 };
       const sub = upMatch[2];
       const upReply = (r, ok = 200) => (r.error ? send(res, UP_STATUS[r.error] ?? 422, { error: r.error }) : send(res, ok, r));
       const id = upMatch[1] ? Number(upMatch[1]) : null, actor = who.profile.name;
@@ -420,6 +423,14 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       if (!id && req.method === 'POST') { const r = upkeep.add(who.profile, await readJson(req)); if (!r.error) audit(db, actor, `Added “${r.name}” to Upkeep`); return upReply(r, 201); }
       if (id && !sub && req.method === 'GET') return upReply(upkeep.one(who.profile, id));
       if (sub === '/spot' && req.method === 'PUT') { const r = upkeep.setSpot(who.profile, id, await readJson(req)); if (!r.error) audit(db, actor, `${r.item.spot ? 'Placed' : 'Took the spot off'} “${r.item.name}” on the map`); return upReply(r); }
+      const rid = sub?.startsWith('/receipts/') ? sub.slice(10) : null;
+      if (sub === '/receipts' && req.method === 'POST') { const r = upkeep.addReceipt(who.profile, id, decodeJpeg((await readJson(req, Math.ceil(RECEIPT_MAX / 3) * 4 + 1024)).data, RECEIPT_MAX)); if (!r.error) audit(db, actor, `Added a receipt to “${r.item.name}”`); return upReply(r, 201); }
+      if (rid && req.method === 'GET') {
+        const data = upkeep.receipt(who.profile, id, rid);
+        if (!data) return send(res, 404, { error: 'not_found' });
+        return send(res, 200, data, { 'content-type': 'image/jpeg', 'cache-control': 'private, no-store' });
+      }
+      if (rid && req.method === 'DELETE') { const r = upkeep.removeReceipt(who.profile, id, rid); if (!r.error) audit(db, actor, `Removed a receipt from “${r.item.name}”`); return upReply(r); }
       if (sub?.startsWith('/qr/') && req.method === 'GET') {
         const text = upkeep.qrText(who.profile, id, sub.slice(4));
         if (!text) return send(res, 404, { error: 'not_found' });
