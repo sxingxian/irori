@@ -64,3 +64,39 @@ test('the kiosk switches only to the one sharing person who just walked into its
   assert.equal(p.nearby(), null, 'two people in the room: stay on Household');
   assert.equal(p.changed('sensor.temp'), false);
 });
+
+test('moves: kept for a day, only for those sharing, rooms only for admins and adults', () => {
+  const { db, p, states, clock } = setup();
+  p.link(1, { person: 'person.alex', roomSensor: 'sensor.alex_phone_area' });
+  p.link(2, { person: 'person.sam', roomSensor: 'sensor.sam_watch_area' });
+  p.changed('sensor.alex_phone_area'); p.changed('person.sam'); // the first look is where they are, not a move
+  assert.deepEqual(p.moves('admin'), []);
+  states['sensor.alex_phone_area'] = 'Living room'; p.changed('sensor.alex_phone_area');
+  clock(1000); states['person.sam'] = 'home'; p.changed('person.sam');
+  const m = p.moves('adult');
+  assert.deepEqual(m.map((x) => [x.name, x.from, x.to, x.wasHome, x.home]), [['Sam', null, 'Living room', false, true], ['Alex', 'Kitchen', 'Living room', true, true]]);
+  assert.deepEqual(p.moves('adult', m[1].id).map((x) => x.name), ['Sam'], 'only newer than a seen id');
+  assert.equal(p.moves('household'), null);
+  assert.equal(p.moves('child'), null);
+  p.share(2, false);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM moves WHERE member_id = 2').get().n, 0, 'stopping sharing forgets their moves');
+  states['sensor.sam_watch_area'] = 'Kitchen'; p.changed('sensor.sam_watch_area');
+  assert.deepEqual(p.moves('admin').map((x) => x.name), ['Alex'], 'and nothing new is kept while off');
+  clock(24 * 3600_000 + 1);
+  assert.deepEqual(p.moves('admin'), []);
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM moves').get().n, 0, 'gone from disk after a day');
+});
+
+test('no moves while Home Assistant is still loading its states', () => {
+  const { ha, p, states } = setup();
+  p.link(1, { person: 'person.alex', roomSensor: 'sensor.alex_phone_area' });
+  let state = 'connecting';
+  ha.status = () => ({ state });
+  states['person.alex'] = 'not_home'; p.changed('person.alex');
+  states['person.alex'] = 'home'; p.changed('person.alex');
+  state = 'connected';
+  p.changed('sensor.alex_phone_area');
+  assert.deepEqual(p.moves('admin'), []);
+  states['sensor.alex_phone_area'] = 'Living room'; p.changed('sensor.alex_phone_area');
+  assert.equal(p.moves('admin').length, 1);
+});

@@ -3,7 +3,7 @@ import { $, api, esc, toast, drawPager, MESSAGES } from './ui.js';
 /* Presence: the People card on Now, sharing where you are from your own menu, the kiosk switching to
    whoever just walked into its room, and the admin's links in Settings. The hub decides who sees rooms. */
 
-let role = 'household', people = [], pg = 0, choices = null, onSwitched = () => {};
+let role = 'household', people = [], pg = 0, moves = [], mpg = 0, choices = null, onSwitched = () => {};
 const initial = (name) => esc([...name.trim()][0]?.toUpperCase() ?? '?');
 const hm = (t) => new Date(t).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 
@@ -20,6 +20,21 @@ async function loadPeople() {
     ? (r.rooms ? `${p.room ? esc(p.room) : 'Home'}${p.since ? ` · since ${esc(hm(p.since))}` : ''}` : 'Home') : 'Not home'}</small></div></div>`).join('');
   $('#peoplePager').hidden = people.length <= 3;
   drawPager($('#peoplePager'), { page: pg, size: 3, total: people.length }, 'people');
+  if (r.rooms) loadMoves(); else $('#movesBox').hidden = true;
+}
+
+// Movement today, for admins and adults: the last 24 hours of room changes, kept on the hub for that long only.
+const place = (room, home) => (room ? esc(room) : home ? 'home' : 'away');
+const moveText = (m) => (!m.wasHome ? `Arrived home${m.to && m.to !== 'Home' ? `, ${esc(m.to)}` : ''}` : !m.home ? 'Left home'
+  : `${m.from && m.from !== 'Home' ? esc(m.from) : 'Home'} to ${place(m.to, true)}`);
+async function loadMoves() {
+  const r = await api('GET', '/api/presence/moves');
+  moves = r.status === 200 ? r.moves : [];
+  $('#movesBox').hidden = !moves.length;
+  mpg = Math.min(mpg, Math.max(0, Math.ceil(moves.length / 3) - 1));
+  $('#movesList').innerHTML = moves.slice(mpg * 3, mpg * 3 + 3).map((m) => `<div class="ti"><span class="num">${esc(hm(m.at))}</span><div>${esc(m.name)} · ${moveText(m)}</div></div>`).join('');
+  $('#movesPager').hidden = moves.length <= 3;
+  drawPager($('#movesPager'), { page: mpg, size: 3, total: moves.length }, 'moves');
 }
 
 // The kiosk on Household asks the hub; only the hub can switch it, and only to someone who just walked in.
@@ -34,6 +49,7 @@ export function presenceFor(profile) { role = profile.role; loadPeople(); }
 export function startPresence(live, switched) {
   onSwitched = switched;
   live.addEventListener('people', () => { if (document.hidden) return; loadPeople(); nearby(); });
+  $('#movesPager').addEventListener('click', (e) => { const d = Number(e.target.closest('[data-pg]:not(:disabled)')?.dataset.pg); if (d) { mpg += d; loadMoves(); } });
   $('#peoplePager').addEventListener('click', (e) => { const d = Number(e.target.closest('[data-pg]:not(:disabled)')?.dataset.pg); if (d) { pg += d; loadPeople(); } });
   $('#prWhere').addEventListener('click', async (e) => {
     const b = e.target.closest('#shareWhere');

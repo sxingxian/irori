@@ -7,7 +7,7 @@ import { $, api } from './ui.js';
 const SPIN = 0.035;   // radians a second, about one turn every three minutes
 const FRAME = 1000 / 30;
 const root = document.documentElement, reduce = matchMedia('(prefers-reduced-motion: reduce)');
-let L = null, lit = new Set(), sc = null, loading = null, noGl = false, place = null, running = false, last = 0;
+let L = null, lit = new Set(), seen = null, noMoves = false, walking = false, sc = null, loading = null, noGl = false, place = null, running = false, last = 0;
 const canvas = Object.assign(document.createElement('canvas'), { className: 'house' });
 const labels = Object.assign(document.createElement('div'), { className: 'edlabels' });
 
@@ -44,17 +44,16 @@ export async function update() {
     sc.resize();
   }
   if (!box) { canvas.remove(); labels.remove(); }
-  labels.hidden = to !== 'map';
   if (box && (place !== to || !sc.drawn)) {
     sc.view.tilt = to === 'map' ? 0.6 : 0.95;
-    sc.draw(L, { lit });
+    sc.draw(L, { lit, names: to === 'map' });
     sc.drawn = true;
     frame3d(to);
   }
   const fresh = to && place !== to;
   place = to;
   spin();
-  if (fresh) lights();
+  if (fresh) { lights(); steps(); }
 }
 
 // The whole house in view: snug on the Map, smaller and quieter behind the screens.
@@ -83,14 +82,48 @@ async function lights() {
   const now = new Set(r.lit);
   if (now.size === lit.size && [...now].every((a) => lit.has(a))) return;
   lit = now;
-  if (place) sc.draw(L, { lit });
+  if (place) sc.draw(L, { lit, names: place === 'map' });
+}
+
+// Footsteps: someone moved between two drawn rooms. Only screens that see rooms (admins, adults) get moves;
+// the first answer just marks where we are, so a screen never replays the day when it opens.
+const centre = (r) => ({ x: (r.x1 + r.x2) / 2, z: (r.z1 + r.z2) / 2 });
+const inside = (r, p, m = 0.35) => p.x >= r.x1 - m && p.x <= r.x2 + m && p.z >= r.z1 - m && p.z <= r.z2 + m;
+function path(a, b) { // through a door they share, if there is one
+  for (const d of L.doors) {
+    const w = L.walls.find((x) => x.id === d.wall), p = w && { x: w.x1 + (w.x2 - w.x1) * d.t, z: w.z1 + (w.z2 - w.z1) * d.t };
+    if (p && inside(a, p) && inside(b, p)) return [centre(a), p, centre(b)];
+  }
+  return [centre(a), centre(b)];
+}
+// One question at a time: several people events can arrive together, and each move must walk once.
+let asking = false, again = false;
+async function steps() {
+  if (asking) { again = true; return; }
+  asking = true;
+  try { do { again = false; await askMoves(); } while (again); } finally { asking = false; }
+}
+async function askMoves() {
+  if (!place || noMoves || !L.rooms.some((r) => r.area)) return;
+  const r = await api('GET', `/api/presence/moves${seen ? `?since=${seen}` : ''}`);
+  if (r.status === 403) { noMoves = true; return; } // this profile doesn't see rooms; asked again after a switch
+  if (r.status !== 200) return;
+  if (seen === null) { seen = r.moves[0]?.id ?? 0; return; }
+  if (!r.moves.length || !place) return;
+  seen = r.moves[0].id;
+  for (const m of [...r.moves].reverse()) {
+    const a = L.rooms.find((x) => x.area && x.area === m.fromArea), b = L.rooms.find((x) => x.area && x.area === m.toArea);
+    if (a && b && a !== b) sc.walk(path(a, b), m.name, reduce.matches);
+  }
+  if (!walking) { walking = true; requestAnimationFrame(function go() { walking = sc.tick(); if (walking) requestAnimationFrame(go); }); }
 }
 
 // The layout to show; called whenever the Map loads it.
 export function setHouseLayout(layout) {
   L = layout;
   if (sc) sc.drawn = false;
-  update().then(lights);
+  noMoves = false; seen = null;
+  update().then(() => { lights(); steps(); });
 }
 
 // On the Map: drag to turn around the house, pinch or scroll to zoom.
@@ -118,13 +151,14 @@ function mapControls() {
 
 export function startHouse(live) {
   live.addEventListener('devices', () => { if (!document.hidden) lights(); });
+  live.addEventListener('people', () => { if (!document.hidden) steps(); });
   mapControls();
   // Whatever moves the house: the background choice, Lite mode, the Map opening, the editor, a hidden tab.
   const watch = new MutationObserver(() => update());
   watch.observe(root, { attributes: true, attributeFilter: ['data-bg', 'data-lite'] });
   watch.observe(document.body, { attributes: true, attributeFilter: ['class'] });
   watch.observe($('#v-map'), { attributes: true, attributeFilter: ['class'] });
-  document.addEventListener('visibilitychange', () => { spin(); if (!document.hidden) lights(); });
+  document.addEventListener('visibilitychange', () => { spin(); if (!document.hidden) { lights(); seen = null; steps(); } }); // back from hiding: no replay
   reduce.addEventListener('change', spin);
   addEventListener('resize', () => { if (place) { sc.resize(); if (place === 'bg') frame3d('bg'); } });
 }

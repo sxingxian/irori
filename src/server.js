@@ -348,6 +348,12 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
       const people = presence.people(who.profile.role);
       return people ? send(res, 200, { people, rooms: ['admin', 'adult'].includes(who.profile.role) }) : send(res, 403, { error: 'not_allowed' });
     }
+    // Movement today: rooms, so admins and adults only. ?since=<id> returns only newer moves.
+    if (route === 'GET /api/presence/moves') {
+      const since = Number(query.get('since') ?? 0);
+      const moves = presence.moves(who.profile.role, Number.isSafeInteger(since) && since > 0 ? since : 0);
+      return moves ? send(res, 200, { moves }) : send(res, 403, { error: 'not_allowed' });
+    }
     if (path === '/api/presence/mine') {
       if (who.profile.kind !== 'member') return send(res, 403, { error: 'member_only' });
       if (req.method === 'PUT') {

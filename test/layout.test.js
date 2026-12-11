@@ -90,6 +90,7 @@ test('the layout: everyone but guests reads it, admins save it, and a stale save
   let r = await call('GET', '/api/layout', undefined, cookie);
   assert.deepEqual([r.layout.walls, r.version, r.image], [[], 0, null]);
   assert.deepEqual((await call('GET', '/api/house/lit', undefined, cookie)).lit, [], 'no Home Assistant, nothing lit');
+  assert.equal((await call('GET', '/api/presence/moves', undefined, cookie)).status, 403, 'the Household screen sees no rooms');
   assert.equal((await call('PUT', '/api/layout', { layout: HOME, version: 0 }, cookie)).status, 403, 'Settings closed');
   await call('POST', '/api/admin', { pin: '5093' }, cookie);
   assert.equal((await call('PUT', '/api/layout', { layout: { ...HOME, doors: 'x' }, version: 0 }, cookie)).error, 'bad_layout');
