@@ -409,16 +409,26 @@ export function createHub({ db, weather, vault, links = createLinks(db, vault), 
     }
 
     // Upkeep: everyone but guests sees it; admins and adults change it (src/upkeep.js). Changes are logged.
-    const upMatch = path.match(/^\/api\/upkeep(?:\/(\d{1,12})(\/done)?)?$/);
+    const upMatch = path.match(/^\/api\/upkeep(?:\/(\d{1,12})(\/done|\/spot|\/photo)?)?$/);
     if (upMatch) {
       const UP_STATUS = { not_allowed: 403, not_found: 404, too_many: 409, needs_day: 422 };
+      const sub = upMatch[2];
       const upReply = (r, ok = 200) => (r.error ? send(res, UP_STATUS[r.error] ?? 422, { error: r.error }) : send(res, ok, r));
       const id = upMatch[1] ? Number(upMatch[1]) : null, actor = who.profile.name;
       if (!id && req.method === 'GET') return upReply(upkeep.list(who.profile, Number(query.get('page'))));
       if (!id && req.method === 'POST') { const r = upkeep.add(who.profile, await readJson(req)); if (!r.error) audit(db, actor, `Added “${r.name}” to Upkeep`); return upReply(r, 201); }
+      if (id && !sub && req.method === 'GET') return upReply(upkeep.one(who.profile, id));
+      if (sub === '/spot' && req.method === 'PUT') { const r = upkeep.setSpot(who.profile, id, await readJson(req)); if (!r.error) audit(db, actor, `${r.item.spot ? 'Placed' : 'Took the spot off'} “${r.item.name}” on the map`); return upReply(r); }
+      if (sub === '/photo' && req.method === 'GET') {
+        const data = upkeep.photo(who.profile, id);
+        if (!data) return send(res, 404, { error: 'not_found' });
+        return send(res, 200, Buffer.from(data), { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=31536000, immutable' });
+      }
+      if (sub === '/photo' && req.method === 'PUT') { const r = upkeep.setPhoto(who.profile, id, decodeJpeg((await readJson(req, Math.ceil(PHOTO_MAX / 3) * 4 + 1024)).data)); if (!r.error) audit(db, actor, `Added a photo of “${r.item.name}”`); return upReply(r); }
+      if (sub === '/photo' && req.method === 'DELETE') { const r = upkeep.removePhoto(who.profile, id); if (!r.error) audit(db, actor, `Removed the photo of “${r.item.name}”`); return upReply(r); }
       if (id && !upMatch[2] && req.method === 'PATCH') { const r = upkeep.update(who.profile, id, await readJson(req)); if (!r.error) audit(db, actor, `Changed “${r.name}” in Upkeep`); return upReply(r); }
       if (id && !upMatch[2] && req.method === 'DELETE') { const r = upkeep.remove(who.profile, id); if (!r.error) audit(db, actor, `Removed “${r.name}” from Upkeep`); return upReply(r); }
-      if (id && upMatch[2] && req.method === 'PUT') { const r = upkeep.done(who.profile, id, await readJson(req)); if (!r.error) audit(db, actor, `Marked “${r.name}” done; next due ${r.due}`); return upReply(r); }
+      if (sub === '/done' && req.method === 'PUT') { const r = upkeep.done(who.profile, id, await readJson(req)); if (!r.error) audit(db, actor, `Marked “${r.name}” done; next due ${r.due}`); return upReply(r); }
       return send(res, 405, { error: 'method_not_allowed' });
     }
 

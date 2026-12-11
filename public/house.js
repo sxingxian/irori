@@ -8,7 +8,7 @@ import { centre, inside, doorPoint } from './route.js';
 const SPIN = 0.035;   // radians a second, about one turn every three minutes
 const FRAME = 1000 / 30;
 const root = document.documentElement, reduce = matchMedia('(prefers-reduced-motion: reduce)');
-let L = null, U = { kinds: new Set(), sel: null, way: null }, tapped = () => {}, lit = new Set(), seen = null, noMoves = false, walking = false, sc = null, loading = null, noGl = false, place = null, running = false, last = 0;
+let L = null, U = { kinds: new Set(), sel: null, way: null, pin: null }, tapped = () => {}, lit = new Set(), seen = null, noMoves = false, walking = false, sc = null, loading = null, noGl = false, place = null, running = false, last = 0;
 const canvas = Object.assign(document.createElement('canvas'), { className: 'house' });
 const labels = Object.assign(document.createElement('div'), { className: 'edlabels' });
 
@@ -62,7 +62,7 @@ export async function update() {
 function paint() {
   const map = place === 'map';
   sc.draw(L, { lit, names: map, utils: map && U.kinds.size ? U.kinds : null, sel: map ? U.sel : null });
-  sc.route(map ? U.way : null);
+  sc.route(map ? U.way : null, map ? U.pin : null);
 }
 
 // The whole house in view: snug on the Map, smaller and quieter behind the screens.
@@ -133,12 +133,12 @@ export function setHouseLayout(layout, utils = U) {
   update().then(() => { lights(); steps(); });
 }
 
-// Utility layers, the tapped line and the way changed on the Map.
+// Utility layers, the tapped line, the way or an upkeep item's pin changed on the Map.
 export function setHouseUtils(utils) {
   U = utils;
   if (place === 'map') paint();
 }
-export const onUtilTap = (fn) => { tapped = fn; };
+export const onMapTap = (fn) => { tapped = fn; };
 
 // On the Map: drag to turn around the house, pinch or scroll to zoom.
 function mapControls() {
@@ -160,10 +160,9 @@ function mapControls() {
   });
   for (const ev of ['pointerup', 'pointercancel']) box.addEventListener(ev, (e) => {
     pts.delete(e.pointerId);
-    // A tap, not a drag: the utility line or point under it, if a layer is showing.
-    if (ev === 'pointerup' && down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 6 && sc && U.kinds.size) {
-      const id = sc.pick(e, L, U.kinds);
-      if (id) tapped(id);
+    // A tap, not a drag: the utility line or point under it, if a layer is showing, and the floor spot.
+    if (ev === 'pointerup' && down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 6 && sc) {
+      tapped({ id: U.kinds.size ? sc.pick(e, L, U.kinds) : null, at: sc.world(e) });
     }
     down = null;
   });
